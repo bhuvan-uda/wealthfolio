@@ -76,6 +76,7 @@
   "max_drawdown": "أقصى تراجع",
   "metric": {
     "ann_mwr_short": "MWR على أساس سنوي",
+    "xirr": "XIRR",
     "annualized_mwr": "MWR على أساس سنوي",
     "annualized_return": "العائد المحسوب على أساس سنوي",
     "annualized_short": "على أساس سنوي",

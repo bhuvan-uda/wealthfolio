@@ -161,6 +161,7 @@
     "annualized_twr": "TWR anualizada",
     "annualized_irr": "IRR anualizada",
     "irr": "IRR",
+    "xirr": "XIRR",
     "cumulative_twr": "TWR acumulada",
     "period_irr": "IRR del periodo",
     "twr_hover_hint": " Pasa el cursor sobre el valor para ver la TWR acumulada.",

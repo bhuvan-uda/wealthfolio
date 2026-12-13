@@ -161,6 +161,7 @@
     "annualized_twr": "TWR annualisé",
     "annualized_irr": "TRI annualisé",
     "irr": "TRI",
+    "xirr": "XIRR",
     "cumulative_twr": "TWR cumulé",
     "period_irr": "TRI de la période",
     "twr_hover_hint": " Survolez la valeur pour voir le TWR cumulé.",

@@ -364,9 +364,7 @@ function presentMoneyWeightedWarning(
   ) {
     return t("performance:exclusion.holdings_not_mwr");
   }
-  return presentWarning(text, namesById, formatting)
-    .replace(/\bXIRR\b/gi, t("performance:metric.annualized_mwr"))
-    .replace(/\bIRR\b/g, "MWR");
+  return presentWarning(text, namesById, formatting).replace(/\bIRR\b/g, "XIRR");
 }
 
 function MetricValue({
@@ -1435,11 +1433,8 @@ export default function PerformancePage() {
       presentMoneyWeightedWarning(warning, accountNamesById, t, numberFormatting),
     );
     const rawReason = selectedMetricValue == null ? firstNotApplicableReason(found) : undefined;
-    const showAnnualizedMoneyWeightedReturn =
-      shouldDisplayAnnualizedPerformanceReturn(found) && found.returns.annualizedIrr != null;
-    const moneyWeightedReturn = showAnnualizedMoneyWeightedReturn
-      ? Number(found.returns.annualizedIrr)
-      : metricValue(found, "irr");
+    // Money-weighted return is shown as XIRR, the yearly rate, for every period.
+    const moneyWeightedReturn = annualizedMetricValue(found, "irr");
     const rawMoneyWeightedReason =
       moneyWeightedReturn == null ? firstMoneyWeightedReason(found) : undefined;
     const presentedMoneyWeightedReason = rawMoneyWeightedReason
@@ -1454,9 +1449,7 @@ export default function PerformancePage() {
       (moneyWeightedReturn != null ||
         Boolean(moneyWeightedReason) ||
         moneyWeightedWarnings.length > 0);
-    const moneyWeightedReturnLabel = showAnnualizedMoneyWeightedReturn
-      ? t("performance:metric.annualized_mwr")
-      : t("performance:metric.money_weighted_return");
+    const moneyWeightedReturnLabel = t("performance:metric.xirr");
     const moneyWeightedHelpWarnings = [
       ...moneyWeightedWarnings,
       ...(moneyWeightedReason ? [moneyWeightedReason] : []),
@@ -1930,12 +1923,7 @@ export default function PerformancePage() {
                   {selectedItemData?.showMoneyWeightedReturn && (
                     <MetricTile
                       variant="mini"
-                      label={
-                        selectedItemData.moneyWeightedReturnLabel ===
-                        t("performance:metric.annualized_mwr")
-                          ? t("performance:metric.ann_mwr_short")
-                          : t("performance:metric.mwr_short")
-                      }
+                      label={selectedItemData.moneyWeightedReturnLabel}
                       value={selectedItemData.moneyWeightedReturn}
                       infoText={t(MONEY_WEIGHTED_RETURN_INFO_KEY)}
                       warningText={selectedItemData.moneyWeightedWarnings}

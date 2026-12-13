@@ -160,6 +160,7 @@
     "annualized_twr": "年化 TWR",
     "annualized_irr": "年化 IRR",
     "irr": "IRR",
+    "xirr": "XIRR",
     "cumulative_twr": "累積 TWR",
     "period_irr": "期間 IRR",
     "twr_hover_hint": " 將滑鼠懸停在該值上以查看累積 TWR。",

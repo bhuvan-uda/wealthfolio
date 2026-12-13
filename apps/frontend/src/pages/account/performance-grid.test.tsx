@@ -127,7 +127,7 @@ describe("PerformanceGrid", () => {
     );
   });
 
-  it("shows annualized TWR and IRR for periods of at least one year", () => {
+  it("shows annualized TWR and XIRR for periods of at least one year", () => {
     render(
       <PerformanceGrid
         performance={performanceResult({
@@ -161,12 +161,10 @@ describe("PerformanceGrid", () => {
     expect(screen.getByTestId("metric-Annualized TWR")).toHaveTextContent(
       "Hover the value to see cumulative TWR.",
     );
-    expect(screen.getByTestId("metric-Annualized IRR")).toHaveTextContent(
-      "Annualized IRR:0.2241::Period IRR=2.7434",
-    );
+    expect(screen.getByTestId("metric-XIRR")).toHaveTextContent("XIRR:0.2241::=");
   });
 
-  it("keeps period TWR and IRR as primary values for shorter periods without annualized rows", () => {
+  it("keeps period TWR for shorter periods but still shows the yearly XIRR", () => {
     render(
       <PerformanceGrid
         performance={performanceResult({
@@ -187,6 +185,6 @@ describe("PerformanceGrid", () => {
     expect(screen.getByTestId("metric-Time Weighted Return")).toHaveTextContent(
       "Time Weighted Return:0.12::=",
     );
-    expect(screen.getByTestId("metric-IRR")).toHaveTextContent("IRR:0.14::=");
+    expect(screen.getByTestId("metric-XIRR")).toHaveTextContent("XIRR:0.29::=");
   });
 });

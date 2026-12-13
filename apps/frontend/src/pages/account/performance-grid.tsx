@@ -78,24 +78,22 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
 
   const twrValue = performance.returns.twr ?? undefined;
   const twrAnnualized = performance.returns.annualizedTwr ?? undefined;
-  const irrValue = performance.returns.irr ?? undefined;
-  const irrAnnualized = performance.returns.annualizedIrr ?? undefined;
+  // Money-weighted return is shown as XIRR, the yearly rate, for every period.
+  const xirrValue = performance.returns.annualizedIrr ?? undefined;
   const shouldDisplayAnnualized = shouldDisplayAnnualizedPerformanceReturn(performance);
   const showAnnualizedTwr = shouldDisplayAnnualized && twrAnnualized !== undefined;
-  const showAnnualizedIrr = shouldDisplayAnnualized && irrAnnualized !== undefined;
   const twrDisplayValue = showAnnualizedTwr ? twrAnnualized : twrValue;
-  const irrDisplayValue = showAnnualizedIrr ? irrAnnualized : irrValue;
   const twrInfoText = showAnnualizedTwr
     ? `${t(TIME_WEIGHTED_RETURN_INFO_KEY)}${t("account:metric.twr_hover_hint")}`
     : t(TIME_WEIGHTED_RETURN_INFO_KEY);
-  const irrInfoText = showAnnualizedIrr
-    ? `${t(IRR_RETURN_INFO_KEY)}${t("account:metric.irr_hover_hint")}`
-    : t(IRR_RETURN_INFO_KEY);
   const holdingsValueReturn = performanceSummaryReturn(performance) ?? undefined;
   const periodPnl = performancePeriodPnl(performance) ?? undefined;
   const volatility = performance.risk.volatility ?? undefined;
   const maxDrawdown = performance.risk.maxDrawdown ?? undefined;
-  const unavailableReason = performance.dataQuality.notApplicableReasons?.[0];
+  const unavailableReason = performance.dataQuality.notApplicableReasons?.[0]?.replace(
+    /\bIRR\b/g,
+    "XIRR",
+  );
 
   // For HOLDINGS mode accounts:
   // - TWR/IRR are NOT available (require cash flow tracking)
@@ -169,14 +167,10 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
               className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
             />
             <MetricDisplay
-              label={
-                showAnnualizedIrr ? t("account:metric.annualized_irr") : t("account:metric.irr")
-              }
-              value={irrDisplayValue}
-              secondaryValue={showAnnualizedIrr ? irrValue : undefined}
-              secondaryValueLabel={showAnnualizedIrr ? t("account:metric.period_irr") : undefined}
+              label={t("account:metric.xirr")}
+              value={xirrValue}
               emptyReason={unavailableReason}
-              infoText={irrInfoText}
+              infoText={t(IRR_RETURN_INFO_KEY)}
               isPercentage={true}
               className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
             />

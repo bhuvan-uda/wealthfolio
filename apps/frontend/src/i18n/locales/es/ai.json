@@ -472,6 +472,7 @@
     "notAvailableUpper": "N/D",
     "irr": "IRR",
     "irrAnn": "{{value}} anual.",
+    "xirr": "XIRR",
     "volatility": "Volatilidad",
     "maxDrawdown": "Caída máxima"
   },

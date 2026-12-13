@@ -77,6 +77,7 @@
     "mwr_short": "MWR",
     "annualized_mwr": "年率MWR",
     "ann_mwr_short": "年率MWR",
+    "xirr": "XIRR",
     "value_return": "評価額リターン",
     "value_return_short": "評価額リターン",
     "price_return": "価格リターン",

@@ -77,6 +77,7 @@
     "mwr_short": "MWR",
     "annualized_mwr": "연환산 금액가중수익률",
     "ann_mwr_short": "연환산 MWR",
+    "xirr": "XIRR",
     "value_return": "가치 수익률",
     "value_return_short": "가치 수익률",
     "price_return": "가격 수익률",
