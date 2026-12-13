@@ -85,8 +85,7 @@ COPY crates ./crates
 COPY apps/server ./apps/server
 COPY apps/tauri/Cargo.toml apps/tauri/Cargo.toml
 # Build using xx-cargo which handles target flags
-RUN --mount=type=secret,id=connect-storage-hosts \
-    if [ -f /run/secrets/connect-storage-hosts ]; then \
+RUN if [ -f /run/secrets/connect-storage-hosts ]; then \
       export CONNECT_STORAGE_ALLOWED_HOSTS="$(cat /run/secrets/connect-storage-hosts)"; \
       if [ -z "$(printf '%s' "$CONNECT_STORAGE_ALLOWED_HOSTS" | tr -d '[:space:],')" ]; then \
         echo "The connect-storage-hosts override must contain approved hosts" >&2; exit 1; \
