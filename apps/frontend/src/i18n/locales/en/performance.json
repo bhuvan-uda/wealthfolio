@@ -55,7 +55,7 @@
     "holdings": "Holdings mode"
   },
   "exclusion": {
-    "holdings_not_mwr": "MWR unavailable for holdings-only scopes because transaction cash flows are not tracked.",
+    "holdings_not_mwr": "XIRR unavailable for holdings-only scopes because transaction cash flows are not tracked.",
     "no_data": "Performance data is not available for this selection.",
     "no_series": "No chart series is available for this period.",
     "holdings_not_twr": "Holdings-mode accounts use Value Return and are not plotted with TWR.",
@@ -77,6 +77,7 @@
     "mwr_short": "MWR",
     "annualized_mwr": "Annualized MWR",
     "ann_mwr_short": "Ann. MWR",
+    "xirr": "XIRR",
     "value_return": "Value Return",
     "value_return_short": "Value return",
     "price_return": "Price Return",
@@ -127,8 +128,8 @@
   },
   "metric_info": {
     "time_weighted_return": "Time-weighted return (TWR) measures investment performance after removing the effect of deposits and withdrawals. Periods under one year are shown as selected-period returns; periods of one year or longer are shown annualized when available.",
-    "money_weighted_return": "Money-weighted return (MWR) measures performance using the size and timing of external cash flows. It is calculated with IRR/XIRR; for periods of one year or longer, annualized XIRR is the standard display.",
-    "irr": "Internal rate of return (IRR) measures money-weighted performance using the size and timing of external cash flows. For periods of one year or longer, annualized XIRR is the standard display.",
+    "money_weighted_return": "XIRR is the yearly money-weighted return. It uses the size and timing of your deposits and withdrawals, and it is always shown as a yearly rate. For periods shorter than a year it projects the period's result over a full year, so it can swing widely.",
+    "irr": "XIRR is the yearly money-weighted return. It uses the size and timing of your deposits and withdrawals, and it is always shown as a yearly rate. For periods shorter than a year it projects the period's result over a full year, so it can swing widely.",
     "simple_return": "Simple return compares total gain or loss with net contributions. It is cumulative and not time weighted.",
     "value_return": "Value return measures the change in account value over the selected period when transaction-level cash flows are not available.",
     "price_return": "Price return measures the selected symbol's price change over the selected period.",

@@ -105,7 +105,7 @@
   "unrealized_pnl": "Unrealized P&L",
   "not_available": "N/A",
   "more_count": "+{{count}} more",
-  "twr_irr_require_transactions": "TWR and IRR require transaction tracking.",
+  "twr_irr_require_transactions": "TWR and XIRR require transaction tracking.",
   "last_updated": "Last updated: {{date}}",
   "from_to": "From {{start}} to {{end}}",
   "snapshot": {
@@ -160,6 +160,7 @@
     "annualized_twr": "Annualized TWR",
     "annualized_irr": "Annualized IRR",
     "irr": "IRR",
+    "xirr": "XIRR",
     "cumulative_twr": "Cumulative TWR",
     "period_irr": "Period IRR",
     "twr_hover_hint": " Hover the value to see cumulative TWR.",

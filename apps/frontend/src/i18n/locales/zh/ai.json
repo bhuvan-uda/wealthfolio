@@ -428,6 +428,7 @@
     "notAvailableUpper": "无",
     "irr": "IRR",
     "irrAnn": "{{value}} 年化",
+    "xirr": "XIRR",
     "volatility": "波动率",
     "maxDrawdown": "最大回撤"
   },

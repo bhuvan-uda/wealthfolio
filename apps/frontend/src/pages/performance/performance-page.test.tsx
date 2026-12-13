@@ -802,7 +802,7 @@ describe("PerformancePage built-in display labels", () => {
     const i18n = await language();
     const data = {
       ...resultWithWarning,
-      returns: { ...resultWithWarning.returns, irr: 0.08 },
+      returns: { ...resultWithWarning.returns, irr: 0.08, annualizedIrr: 0.08 },
     };
     const original = structuredClone(data);
     mocks.performance.mockReturnValue({
@@ -836,6 +836,28 @@ describe("PerformancePage built-in display labels", () => {
     expect(data).toEqual(original);
   });
 
+  it("shows the yearly XIRR, labelled XIRR, for a period shorter than a year", async () => {
+    const i18n = await language();
+    await i18n.changeLanguage("en");
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          returns: { ...resultWithWarning.returns, irr: 0.05, annualizedIrr: 0.34 },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    renderPage(true, i18n);
+    const label = await screen.findByText(enPerformance.metric.xirr, { selector: "span" });
+    const tile = label.parentElement?.parentElement;
+    expect(tile).toHaveTextContent(/34\.00\s*%/);
+    expect(tile).not.toHaveTextContent(/5\.00\s*%/);
+    expect(screen.queryByText(enPerformance.metric.annualized_mwr)).not.toBeInTheDocument();
+  });
+
   it.each([
     {
       raw: "IRR unavailable for holdings-only scopes because transaction cash flows are not tracked.",
@@ -861,11 +883,11 @@ describe("PerformancePage built-in display labels", () => {
     });
     renderPage(true, i18n);
     const label = known ? zhPerformance.exclusion.holdings_not_mwr : raw;
-    // An unavailable MWR reads N/A; its reason sits behind the tile's warning.
+    // An unavailable XIRR reads N/A; its reason sits behind the tile's warning.
     await userEvent.click(
       await screen.findByRole("button", {
         name: i18n.t("common:component.calculation_note_for", {
-          label: zhPerformance.metric.money_weighted_return,
+          label: zhPerformance.metric.xirr,
         }),
       }),
     );

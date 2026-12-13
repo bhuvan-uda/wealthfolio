@@ -428,6 +428,7 @@
     "notAvailableUpper": "N/A",
     "irr": "IRR",
     "irrAnn": "{{value}} 연환산",
+    "xirr": "XIRR",
     "volatility": "변동성",
     "maxDrawdown": "최대 낙폭"
   },

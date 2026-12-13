@@ -455,6 +455,7 @@
     "interrupted": "تمت مقاطعة الطلب أو فشل.",
     "irr": "معدل العائد الداخلي",
     "irrAnn": "{{value}} سنويًا",
+    "xirr": "XIRR",
     "maxDrawdown": "أقصى تراجع",
     "notAvailable": "غير متاح",
     "notAvailableUpper": "غير متاح",

@@ -160,6 +160,7 @@
     "annualized_twr": "年率TWR",
     "annualized_irr": "年率IRR",
     "irr": "IRR",
+    "xirr": "XIRR",
     "cumulative_twr": "累積TWR",
     "period_irr": "期間IRR",
     "twr_hover_hint": " 数値にカーソルを合わせると累積TWRを表示します。",

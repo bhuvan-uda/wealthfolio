@@ -208,8 +208,8 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
   const annualizedReturn = suppressReturnMetrics
     ? null
     : (parsed.annualizedTwr ?? parsed.annualizedValueReturn);
-  const irr = suppressReturnMetrics ? null : parsed.irr;
-  const annualizedIrr = suppressReturnMetrics ? null : parsed.annualizedIrr;
+  // Money-weighted return is shown as XIRR, the yearly rate, for every period.
+  const xirr = suppressReturnMetrics ? null : parsed.annualizedIrr;
   const annualizedLabel =
     parsed.annualizedTwr == null
       ? t("ai:performance.annualizedReturn")
@@ -287,14 +287,9 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
             isPositive={annualizedReturn == null ? null : annualizedReturn >= 0}
           />
           <MetricCard
-            label={t("ai:performance.irr")}
-            value={irr == null ? t("ai:performance.notAvailable") : formatPercentSigned(irr)}
-            subValue={
-              annualizedIrr == null
-                ? undefined
-                : t("ai:performance.irrAnn", { value: formatPercentSigned(annualizedIrr) })
-            }
-            isPositive={irr == null ? null : irr >= 0}
+            label={t("ai:performance.xirr")}
+            value={xirr == null ? t("ai:performance.notAvailable") : formatPercentSigned(xirr)}
+            isPositive={xirr == null ? null : xirr >= 0}
           />
           <MetricCard
             label={t("ai:performance.volatility")}

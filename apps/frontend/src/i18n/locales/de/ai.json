@@ -440,6 +440,7 @@
     "notAvailableUpper": "N/V",
     "irr": "IZF",
     "irrAnn": "{{value}} ann.",
+    "xirr": "XIRR",
     "volatility": "Volatilität",
     "maxDrawdown": "Max. Drawdown"
   },
