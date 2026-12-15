@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const INSIGHTS_OVERVIEW_LAYOUT_KEY: &str = "insights_overview_layout";
+/// Inputs for the Indian tax estimate: slab rate, surcharge rate and the
+/// user's category per asset. Not synced to other devices.
+pub const INDIA_TAX_PREFERENCES_KEY: &str = "india_tax_preferences";
 pub const CURRENCY_FORMATTING_REGIONS_KEY: &str = "currency_formatting_regions";
 /// Selected theme (palette and shape). Device-local: sync shares only the keys it
 /// lists. The frontend owns the theme list and shows the default theme for an ID
@@ -58,6 +61,9 @@ pub struct Settings {
     /// Versioned dashboard preferences; the frontend validates the layout schema.
     #[serde(default)]
     pub insights_overview_layout: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Indian tax estimate inputs; the frontend validates the shape.
+    #[serde(default)]
+    pub india_tax_preferences: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 fn default_theme_id() -> String {
@@ -88,6 +94,7 @@ impl Default for Settings {
             restore_reconnect_required: false,
             default_return_metric: "twr".to_string(),
             insights_overview_layout: None,
+            india_tax_preferences: None,
         }
     }
 }
@@ -112,6 +119,7 @@ pub struct SettingsUpdate {
     pub sync_enabled: Option<bool>,
     pub default_return_metric: Option<String>,
     pub insights_overview_layout: Option<serde_json::Map<String, serde_json::Value>>,
+    pub india_tax_preferences: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

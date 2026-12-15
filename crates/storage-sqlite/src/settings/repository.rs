@@ -12,7 +12,7 @@ use wealthfolio_core::errors::Result;
 use wealthfolio_core::settings::{
     Settings, SettingsRepositoryTrait, SettingsUpdate, CURRENCY_FORMATTING_REGIONS_KEY,
     DEFAULT_FONT, DEFAULT_GAIN_COLORS, DEFAULT_THEME_ID, GAIN_COLORS, GAIN_COLORS_KEY,
-    INSIGHTS_OVERVIEW_LAYOUT_KEY, TEXT_SIZE_KEY, THEME_ID_KEY,
+    INDIA_TAX_PREFERENCES_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY, TEXT_SIZE_KEY, THEME_ID_KEY,
 };
 
 pub struct SettingsRepository {
@@ -75,6 +75,9 @@ impl SettingsRepositoryTrait for SettingsRepository {
                 "default_return_metric" => settings.default_return_metric = value,
                 INSIGHTS_OVERVIEW_LAYOUT_KEY => {
                     settings.insights_overview_layout = serde_json::from_str(&value).ok();
+                }
+                INDIA_TAX_PREFERENCES_KEY => {
+                    settings.india_tax_preferences = serde_json::from_str(&value).ok();
                 }
                 _ => {} // Ignore unknown settings
             }
@@ -257,6 +260,18 @@ impl SettingsRepositoryTrait for SettingsRepository {
                     tx.update(&AppPreferenceDB(&row))?;
                 }
 
+                // Not synced: tax inputs stay on this device's database.
+                if let Some(ref preferences) = settings.india_tax_preferences {
+                    diesel::replace_into(app_settings)
+                        .values(&AppSettingDB {
+                            setting_key: INDIA_TAX_PREFERENCES_KEY.to_string(),
+                            setting_value: serde_json::Value::Object(preferences.clone())
+                                .to_string(),
+                        })
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
+                }
+
                 Ok(())
             })
             .await
@@ -401,6 +416,28 @@ mod tests {
                 .insights_overview_layout
                 .unwrap()["hiddenWidgets"],
             json!([])
+        );
+    }
+
+    #[tokio::test]
+    async fn india_tax_preferences_round_trip() {
+        let (repo, _dir) = setup().await;
+        assert!(repo.get_settings().unwrap().india_tax_preferences.is_none());
+        let preferences = json!({
+            "slabRate": 0.3,
+            "surchargeRate": 0,
+            "assetCategories": {"asset-1": "specifiedMutualFund"}
+        });
+        let update: SettingsUpdate = serde_json::from_value(json!({
+            "indiaTaxPreferences": preferences
+        }))
+        .unwrap();
+        repo.update_settings(&update).await.unwrap();
+        let theme_update = serde_json::from_value(json!({"theme": "dark"})).unwrap();
+        repo.update_settings(&theme_update).await.unwrap();
+        assert_eq!(
+            repo.get_settings().unwrap().india_tax_preferences.as_ref(),
+            preferences.as_object()
         );
     }
 

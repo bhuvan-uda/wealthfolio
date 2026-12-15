@@ -627,6 +627,19 @@ pub async fn get_income_summary(
 }
 
 #[tauri::command]
+pub async fn get_indian_tax_report(
+    state: ProfileAccess,
+    request: wealthfolio_core::portfolio::india_tax::IndianTaxRequest,
+) -> Result<wealthfolio_core::portfolio::india_tax::IndianTaxReport, String> {
+    let context = state.context()?;
+    context
+        .india_tax_service()
+        .get_indian_tax_report(request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn calculate_accounts_simple_performance(
     state: ProfileAccess,
     account_ids: Vec<String>,

@@ -59,6 +59,7 @@ pub struct ServiceContext {
     pub fx_service: Arc<dyn fx::FxServiceTrait>,
     pub performance_service: Arc<dyn portfolio::performance::PerformanceServiceTrait>,
     pub income_service: Arc<dyn portfolio::income::IncomeServiceTrait>,
+    pub india_tax_service: Arc<dyn portfolio::india_tax::IndianTaxServiceTrait>,
     pub snapshot_service: Arc<dyn portfolio::snapshot::SnapshotServiceTrait>,
     pub lots_repository: Arc<dyn LotRepositoryTrait>,
     pub app_sync_repository: Arc<AppSyncRepository>,
@@ -203,6 +204,10 @@ impl ServiceContext {
 
     pub fn income_service(&self) -> Arc<dyn portfolio::income::IncomeServiceTrait> {
         Arc::clone(&self.income_service)
+    }
+
+    pub fn india_tax_service(&self) -> Arc<dyn portfolio::india_tax::IndianTaxServiceTrait> {
+        Arc::clone(&self.india_tax_service)
     }
 
     pub fn snapshot_service(&self) -> Arc<dyn portfolio::snapshot::SnapshotServiceTrait> {

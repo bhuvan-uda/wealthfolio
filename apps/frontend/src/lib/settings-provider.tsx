@@ -44,6 +44,7 @@ interface ExtendedSettingsContextType extends SettingsContextType {
         | "menuBarVisible"
         | "syncEnabled"
         | "insightsOverviewLayout"
+        | "indiaTaxPreferences"
       >
     >,
   ) => Promise<void>;
@@ -89,6 +90,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         | "menuBarVisible"
         | "syncEnabled"
         | "insightsOverviewLayout"
+        | "indiaTaxPreferences"
       >
     >,
   ) => {

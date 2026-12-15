@@ -52,6 +52,7 @@ mod exchange_rates;
 mod goals;
 mod health;
 mod holdings;
+mod india_tax;
 mod limits;
 mod market_data;
 mod net_worth;
@@ -201,6 +202,7 @@ fn app_router_with_profiles(
         .merge(portfolio::router())
         .merge(holdings::router())
         .merge(performance::router())
+        .merge(india_tax::router())
         .merge(activities::router())
         .merge(goals::router())
         .merge(exchange_rates::router())

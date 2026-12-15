@@ -5,6 +5,7 @@ pub mod economic_events;
 pub mod fire;
 pub mod holdings;
 pub mod income;
+pub mod india_tax;
 pub mod net_worth;
 pub mod performance;
 pub mod projection;

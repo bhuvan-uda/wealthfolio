@@ -69,6 +69,7 @@ export const COMMANDS: CommandMap = {
   calculate_performance_summary: { method: "POST", path: "/performance/summary" },
   get_performance_summaries: { method: "POST", path: "/performance/summaries" },
   get_income_summary: { method: "POST", path: "/income/summary/query" },
+  get_indian_tax_report: { method: "POST", path: "/tax/india/estimate" },
   // Goals
   get_goals: { method: "GET", path: "/goals" },
   get_goal: { method: "GET", path: "/goals" },
@@ -786,6 +787,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       if (force) params.set("force", "true");
       const qs = params.toString();
       if (qs) url += `?${qs}`;
+      break;
+    }
+    case "get_indian_tax_report": {
+      const { request } = payload as { request: unknown };
+      body = JSON.stringify(request);
       break;
     }
     case "get_income_summary": {
