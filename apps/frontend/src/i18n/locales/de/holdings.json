@@ -154,6 +154,7 @@
   "avg_price": "Ø-Preis",
   "total_pnl": "Gesamt-G&V",
   "total_return": "Gesamtrendite",
+  "total_return_pct": "Gesamtrendite %",
   "day_pnl": "Tages-G&V",
   "unrealized_pnl": "Nicht realisierte G&V",
   "realized_pnl": "Realisierter Gewinn/Verlust",

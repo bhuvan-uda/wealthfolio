@@ -19,6 +19,11 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
       accessorFn?: (row: Holding, index: number) => unknown;
       cell?: (context: { row: { original: Holding } }) => ReactNode;
       meta?: { label?: string };
+      sortingFn?: (
+        rowA: { original: Holding },
+        rowB: { original: Holding },
+        columnId: string,
+      ) => number;
       filterFn?: (
         row: { getValue: (id: string) => unknown },
         id: string,
@@ -66,6 +71,18 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
           {columns.find((column) => column.id === "saleProceeds")?.meta?.label}
         </div>
         <div data-testid="realized-return-cell">{realizedReturnCell}</div>
+        <div data-testid="total-return-pct">{getNumericValue("totalReturnPct")}</div>
+        <div data-testid="sorted-by-total-return-pct">
+          {[...data]
+            .sort(
+              (a, b) =>
+                columns
+                  .find((column) => column.id === "totalReturnPct")
+                  ?.sortingFn?.({ original: a }, { original: b }, "totalReturnPct") ?? 0,
+            )
+            .map((holding) => holding.id)
+            .join(",")}
+        </div>
         <div data-testid="holding-type-cell">{holdingTypeCell}</div>
         <div data-testid="parent-type-match">{matchesHoldingType("FUND") ? "true" : "false"}</div>
         <div data-testid="exact-type-match">
@@ -107,6 +124,62 @@ describe("HoldingsTable columns", () => {
     expect(columnIds).toContain("marketPrice");
     expect(columnIds).toContain("marketValue");
     expect(columnIds).not.toContain("saleProceeds");
+  });
+
+  it("shows total return percentage as its own column after total return", () => {
+    render(<HoldingsTable holdings={[]} isLoading={false} visibilityFilters={["open"]} />);
+
+    expect(screen.getByTestId("column-ids")).toHaveTextContent("totalReturn,totalReturnPct,");
+  });
+
+  it("sorts holdings by total return percentage, not amount", () => {
+    const security = (id: string, totalReturn: number, totalReturnPct: number): Holding => ({
+      id,
+      accountId: "account-1",
+      holdingType: HoldingType.SECURITY,
+      quantity: 1,
+      localCurrency: "USD",
+      baseCurrency: "USD",
+      marketValue: { local: 100, base: 100 },
+      totalReturn: { local: totalReturn, base: totalReturn },
+      totalReturnPct,
+      weight: 0.5,
+      asOfDate: "2026-08-20",
+    });
+
+    render(
+      <HoldingsTable
+        holdings={[security("big-amount", 5000, 0.1), security("big-percent", 50, 0.9)]}
+        isLoading={false}
+        visibilityFilters={["open"]}
+      />,
+    );
+
+    expect(screen.getByTestId("total-return-pct")).toHaveTextContent("0.1");
+    expect(screen.getByTestId("sorted-by-total-return-pct")).toHaveTextContent(
+      "big-amount,big-percent",
+    );
+  });
+
+  it("leaves total return percentage empty for cash", () => {
+    const cashHolding: Holding = {
+      id: "cash-usd",
+      accountId: "account-1",
+      holdingType: HoldingType.CASH,
+      quantity: 100,
+      localCurrency: "USD",
+      baseCurrency: "USD",
+      marketValue: { local: 100, base: 100 },
+      totalReturnPct: 0,
+      weight: 0.1,
+      asOfDate: "2026-08-20",
+    };
+
+    render(
+      <HoldingsTable holdings={[cashHolding]} isLoading={false} visibilityFilters={["open"]} />,
+    );
+
+    expect(screen.getByTestId("total-return-pct")).toBeEmptyDOMElement();
   });
 
   it("uses realized-performance columns for closed positions", () => {
