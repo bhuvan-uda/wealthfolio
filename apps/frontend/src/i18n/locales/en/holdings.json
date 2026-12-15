@@ -154,6 +154,7 @@
   "avg_price": "Avg Price",
   "total_pnl": "Total P&L",
   "total_return": "Total Return",
+  "total_return_pct": "Total Return %",
   "day_pnl": "Day P&L",
   "unrealized_pnl": "Unrealized P&L",
   "realized_pnl": "Realized P&L",

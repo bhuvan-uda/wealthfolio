@@ -154,6 +154,7 @@
   "avg_price": "Preço médio",
   "total_pnl": "L/P total",
   "total_return": "Rentabilidade total",
+  "total_return_pct": "Rentabilidade total %",
   "day_pnl": "L/P do dia",
   "unrealized_pnl": "L/P não realizado",
   "realized_pnl": "L/P realizado",

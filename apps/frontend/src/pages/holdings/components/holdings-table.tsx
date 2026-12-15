@@ -78,6 +78,17 @@ const getAveragePrice = (holding: Holding): number | null => {
   return costUnits !== 0 ? costBasis / costUnits : null;
 };
 
+// The percentage shown under Total Return, as its own value; cash has none.
+const getTotalReturnPercent = (
+  holding: Holding,
+  showConvertedValues: boolean,
+): number | null | undefined => {
+  if (isCashHolding(holding)) return null;
+  return showConvertedValues
+    ? getBaseHoldingPerformancePercent(holding, "totalReturn")
+    : holding.totalReturnPct;
+};
+
 const getDisposedCostBasis = (holding: Holding): MonetaryValue | null => {
   if (holding.returnBasis == null || holding.realizedGain == null) {
     return null;
@@ -943,6 +954,42 @@ const getColumns = (
       const valueB = rowB.original.totalReturn?.base ?? rowB.original.totalGain?.base ?? 0;
       return valueA - valueB;
     },
+  },
+  {
+    id: "totalReturnPct",
+    accessorFn: (row) => getTotalReturnPercent(row, showConvertedValues) ?? undefined,
+    sortUndefined: "last",
+    enableHiding: true,
+    header: ({ column }) => (
+      <DataTableColumnHeader
+        className="justify-end text-end"
+        column={column}
+        title={t("holdings:total_return_pct")}
+      />
+    ),
+    meta: {
+      label: t("holdings:total_return_pct"),
+    },
+    cell: ({ row }) => {
+      const percentage = getTotalReturnPercent(row.original, showConvertedValues);
+
+      return (
+        <div className="flex min-h-10 items-center justify-end px-4">
+          {percentage == null ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <HoldingPerformancePercent
+              variant="badge"
+              className={PERCENT_BADGE}
+              value={percentage}
+            />
+          )}
+        </div>
+      );
+    },
+    sortingFn: (rowA, rowB) =>
+      (getTotalReturnPercent(rowA.original, showConvertedValues) ?? 0) -
+      (getTotalReturnPercent(rowB.original, showConvertedValues) ?? 0),
   },
   {
     id: "dayPnl",
