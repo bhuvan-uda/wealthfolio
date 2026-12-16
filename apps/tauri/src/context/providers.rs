@@ -482,6 +482,18 @@ async fn build_context(
         timezone.clone(),
     ));
 
+    let india_tax_service = Arc::new(
+        wealthfolio_core::portfolio::india_tax::IndianTaxService::new(
+            account_repository.clone(),
+            activity_repository.clone(),
+            lots_repository.clone(),
+            asset_repository.clone(),
+            quote_service.clone(),
+            fx_service.clone(),
+            timezone.clone(),
+        ),
+    );
+
     let snapshot_service = Arc::new(
         SnapshotService::new(
             timezone.clone(),
@@ -840,6 +852,7 @@ async fn build_context(
             fx_service,
             performance_service,
             income_service,
+            india_tax_service,
             snapshot_service,
             lots_repository,
             app_sync_repository,

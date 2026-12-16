@@ -9,9 +9,11 @@ import PerformancePage from "@/pages/performance/performance-page";
 import { Icons } from "@wealthfolio/ui";
 import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/card";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { OverviewPage } from "./overview/overview-page";
+
+const IndiaTaxPage = lazy(() => import("@/features/india-tax/pages/india-tax-page"));
 
 // Loading skeleton to show while the dashboard is loading
 const DashboardLoader = () => {
@@ -98,6 +100,16 @@ export default function PortfolioInsightsPage() {
         content: (
           <Suspense fallback={<DashboardLoader />}>
             <IncomePage />
+          </Suspense>
+        ),
+      },
+      {
+        value: "tax",
+        label: t("insights:insights.tab_tax"),
+        icon: Icons.ReceiptText,
+        content: (
+          <Suspense fallback={<DashboardLoader />}>
+            <IndiaTaxPage />
           </Suspense>
         ),
       },

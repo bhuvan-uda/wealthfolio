@@ -111,6 +111,8 @@ pub struct AppState {
     pub performance_service:
         Arc<dyn wealthfolio_core::portfolio::performance::PerformanceServiceTrait + Send + Sync>,
     pub income_service: Arc<dyn IncomeServiceTrait + Send + Sync>,
+    pub india_tax_service:
+        Arc<dyn wealthfolio_core::portfolio::india_tax::IndianTaxServiceTrait + Send + Sync>,
     pub goal_service: Arc<dyn GoalServiceTrait + Send + Sync>,
     pub limits_service: Arc<dyn ContributionLimitServiceTrait + Send + Sync>,
     pub fx_service: Arc<dyn FxServiceTrait + Send + Sync>,
@@ -768,6 +770,18 @@ async fn initialize_profile_state(
         timezone.clone(),
     ));
 
+    let india_tax_service = Arc::new(
+        wealthfolio_core::portfolio::india_tax::IndianTaxService::new(
+            account_repo.clone(),
+            activity_repository.clone(),
+            lots_repository.clone(),
+            asset_repository.clone(),
+            quote_service.clone(),
+            fx_service.clone(),
+            timezone.clone(),
+        ),
+    );
+
     let goal_repository = Arc::new(GoalRepository::new(pool.clone(), writer.clone()));
     let goal_service = Arc::new(
         GoalService::new(goal_repository, account_service.clone())
@@ -1203,6 +1217,7 @@ async fn initialize_profile_state(
         lots_repository,
         performance_service,
         income_service,
+        india_tax_service,
         goal_service,
         limits_service,
         fx_service: fx_service.clone(),
