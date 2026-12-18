@@ -27,6 +27,9 @@ function earliestSeriesDate(queries: UseQueryResult<PerformanceResult>[]): strin
  * @param dateRange The date range for the calculation period.
  * @param trackingMode Optional tracking mode for accounts ("HOLDINGS" or "TRANSACTIONS").
  *                     Used for SOTA performance calculations in HOLDINGS mode.
+ * @param benchmarkCurrency Currency benchmark (symbol) prices are converted into before
+ *                     measuring, so they compare with the portfolio's base currency.
+ *                     Undefined keeps each symbol in its own quote currency.
  *
  * @returns An object containing the calculated cumulative returns data,
  *          a boolean indicating whether the data is loading,
@@ -38,10 +41,12 @@ export function useCalculatePerformanceHistory({
   selectedItems,
   dateRange,
   trackingMode,
+  benchmarkCurrency,
 }: {
   selectedItems: TrackedItem[];
   dateRange: DateRange | undefined;
   trackingMode?: "HOLDINGS" | "TRANSACTIONS";
+  benchmarkCurrency?: string;
 }) {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
@@ -65,6 +70,7 @@ export function useCalculatePerformanceHistory({
     itemEnabled: boolean,
   ) => {
     const accountFilter = item.type === "account" ? item.accountScope : undefined;
+    const symbolCurrency = item.type === "symbol" ? benchmarkCurrency : undefined;
 
     return {
       queryKey: [
@@ -75,6 +81,7 @@ export function useCalculatePerformanceHistory({
         itemStartDate,
         endDate,
         trackingMode,
+        symbolCurrency,
       ],
       queryFn: () =>
         calculatePerformanceHistory(
@@ -85,6 +92,7 @@ export function useCalculatePerformanceHistory({
           // Only pass trackingMode for accounts, not for symbols
           item.type === "account" ? trackingMode : undefined,
           accountFilter,
+          symbolCurrency,
         ),
       enabled: itemEnabled,
       staleTime: 30 * 1000,

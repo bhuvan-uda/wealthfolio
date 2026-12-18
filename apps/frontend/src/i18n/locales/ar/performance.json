@@ -1,6 +1,11 @@
 {
   "add_account": "إضافة حساب",
   "add_benchmark": "إضافة مؤشر مرجعي",
+  "benchmark_currency": "عملة المؤشر المرجعي",
+  "benchmark_currency_base": "بعملة {{currency}} (عملتك الأساسية)",
+  "benchmark_currency_local": "بالعملة الخاصة بكل مؤشر",
+  "benchmarks_in_currency": "المؤشرات بعملة {{currency}}",
+  "benchmarks_in_local_currency": "المؤشرات بالعملة المحلية",
   "add_item": "إضافة عنصر",
   "all_portfolio": "كل المحفظة",
   "annualized_return": "العائد المحسوب على أساس سنوي",

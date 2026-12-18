@@ -680,6 +680,7 @@ pub async fn calculate_accounts_simple_performance(
 /// return performance metrics for the item and also the cumulative performance metrics for all days.
 /// tracking_mode: Optional tracking mode for the account ("HOLDINGS" or "TRANSACTIONS")
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn calculate_performance_history(
     state: ProfileAccess,
     item_type: String,
@@ -688,6 +689,7 @@ pub async fn calculate_performance_history(
     end_date: Option<String>,
     tracking_mode: Option<String>,
     filter: Option<AccountScopeInput>,
+    currency: Option<String>,
 ) -> Result<PerformanceResult, String> {
     let context = state.context()?;
     debug!(
@@ -766,6 +768,17 @@ pub async fn calculate_performance_history(
             sync_performance_summary_quality(&mut result);
         }
         Ok(result)
+    } else if item_type == "symbol" {
+        context
+            .performance_service()
+            .calculate_symbol_performance(
+                &item_id,
+                start_date_opt,
+                end_date_opt,
+                currency.as_deref(),
+            )
+            .await
+            .map_err(|e| format!("Failed to calculate performance: {}", e))
     } else {
         let (authoritative_tracking_mode, authoritative_account_type) = if item_type == "account" {
             let account = context

@@ -11,7 +11,7 @@ use futures::stream::{self, StreamExt};
 use log::{debug, warn};
 use rust_decimal::Decimal;
 use wealthfolio_portfolio_engine as engine;
-use wealthfolio_portfolio_engine::model::{AccountId, Currency};
+use wealthfolio_portfolio_engine::model::{AccountId, Currency, Policy, RawFxRate};
 
 use super::performance_model::*;
 use crate::accounts::{Account, TrackingMode};
@@ -36,6 +36,23 @@ pub trait PerformanceServiceTrait: Send + Sync {
         tracking_mode: Option<TrackingMode>,
         account_type: Option<&str>,
     ) -> Result<PerformanceResult>;
+
+    /// A symbol's price return measured in `currency`: each close is first
+    /// converted at that day's stored FX rate, so the return includes the
+    /// currency's move. `None`, or the quote currency itself, measures the
+    /// symbol in its own quote currency, as `calculate_performance_history`
+    /// does.
+    async fn calculate_symbol_performance(
+        &self,
+        asset_id: &str,
+        start_date: Option<NaiveDate>,
+        end_date: Option<NaiveDate>,
+        currency: Option<&str>,
+    ) -> Result<PerformanceResult> {
+        let _ = currency;
+        self.calculate_performance_history("symbol", asset_id, start_date, end_date, None, None)
+            .await
+    }
 
     async fn calculate_performance_history_for_accounts(
         &self,
@@ -423,6 +440,7 @@ impl PerformanceService {
         asset_id: &str,
         start: Option<NaiveDate>,
         end: Option<NaiveDate>,
+        target_currency: Option<&str>,
     ) -> Result<PerformanceResult> {
         let end_date = end.unwrap_or_else(|| self.today());
         let start_date = start.unwrap_or_else(|| end_date - Duration::days(365));
@@ -461,11 +479,78 @@ impl PerformanceService {
             .collect();
         points.sort_by_key(|(date, _)| *date);
         points.dedup_by_key(|(date, _)| *date);
+        let mut fx_warning = None;
+        let currency = match target_currency.filter(|target| *target != currency) {
+            None => currency,
+            Some(target) => match self
+                .convert_price_points(&currency, target, &points)
+                .await?
+            {
+                Some(conversion) => {
+                    points = conversion.points;
+                    if conversion.max_rate_age_days > STALE_FX_RATE_DAYS {
+                        fx_warning = Some(format!(
+                            "Some {currency} to {target} exchange rates were missing for this period; the nearest stored rate was used (up to {} days away).",
+                            conversion.max_rate_age_days
+                        ));
+                    }
+                    target.to_string()
+                }
+                None => {
+                    return Ok(unavailable_performance_metrics(
+                        asset_id,
+                        target.to_string(),
+                        Some(start_date),
+                        Some(end_date),
+                        format!(
+                            "Performance unavailable: no stored exchange rates to convert {currency} to {target}."
+                        ),
+                    ));
+                }
+            },
+        };
         let currency = Currency::parse(&currency)
             .unwrap_or_else(|| Currency::parse("USD").expect("valid currency"));
-        Ok(from_kernel(engine::measure_price_series(
-            asset_id, &currency, &points,
-        )))
+        let mut result = from_kernel(engine::measure_price_series(asset_id, &currency, &points));
+        if let Some(warning) = fx_warning {
+            result.data_quality.warnings.push(warning);
+        }
+        Ok(result)
+    }
+
+    /// `points` priced in `to` at each day's stored rate, resolved as the
+    /// engine resolves valuation FX (direct, inverse, nearest observation,
+    /// fewest-hops path). Days without any rate path are dropped; `None`
+    /// when no day converts.
+    async fn convert_price_points(
+        &self,
+        from: &str,
+        to: &str,
+        points: &[(NaiveDate, Decimal)],
+    ) -> Result<Option<PriceConversion>> {
+        let fx_repository = self.sources.fx_rates.clone();
+        let rows = blocking(move || fx_repository.get_historical_exchange_rates()).await?;
+        let raw = rows
+            .iter()
+            .map(|r| RawFxRate {
+                from: r.from_currency.clone(),
+                to: r.to_currency.clone(),
+                day: r.timestamp.date_naive(),
+                rate: r.rate,
+                source: r.source.clone(),
+            })
+            .collect();
+        let observations = engine::normalize_fx_rates(raw, &mut Vec::new());
+        let surface = engine::FxSurface::from_observations(&observations);
+        let Some(base) = Currency::parse(&self.base_currency()) else {
+            return Ok(None);
+        };
+        let policy = Policy::new(base, chrono_tz::Tz::UTC, self.today());
+        let resolver = engine::FxResolver {
+            surface: &surface,
+            policy: &policy,
+        };
+        Ok(convert_points(&resolver, from, to, points))
     }
 
     /// Legacy `calculate_simple_performance`: latest-row gain and weight.
@@ -505,6 +590,37 @@ impl PerformanceService {
             portfolio_weight,
         }
     }
+}
+
+/// Rates further than this from the day they convert are flagged on the
+/// result: the series then misses part of the currency's move.
+const STALE_FX_RATE_DAYS: i64 = 7;
+
+struct PriceConversion {
+    points: Vec<(NaiveDate, Decimal)>,
+    /// How far the furthest observation used lies from the day it priced.
+    max_rate_age_days: i64,
+}
+
+fn convert_points(
+    resolver: &engine::FxResolver<'_>,
+    from: &str,
+    to: &str,
+    points: &[(NaiveDate, Decimal)],
+) -> Option<PriceConversion> {
+    let mut max_rate_age_days = 0;
+    let converted: Vec<(NaiveDate, Decimal)> = points
+        .iter()
+        .filter_map(|(date, price)| {
+            let (rate, age) = resolver.rate_with_age(from, to, *date)?;
+            max_rate_age_days = max_rate_age_days.max(age);
+            Some((*date, price.checked_mul(rate)?.round_dp(DECIMAL_PRECISION)))
+        })
+        .collect();
+    (!converted.is_empty()).then_some(PriceConversion {
+        points: converted,
+        max_rate_age_days,
+    })
 }
 
 fn return_method(method: engine::model::ReturnMethod) -> ReturnMethod {
@@ -646,11 +762,25 @@ impl PerformanceServiceTrait for PerformanceService {
                 )
                 .await
             }
-            "symbol" => self.symbol_performance(item_id, start_date, end_date).await,
+            "symbol" => {
+                self.symbol_performance(item_id, start_date, end_date, None)
+                    .await
+            }
             _ => Err(Error::Validation(ValidationError::InvalidInput(
                 "Invalid item type".to_string(),
             ))),
         }
+    }
+
+    async fn calculate_symbol_performance(
+        &self,
+        asset_id: &str,
+        start_date: Option<NaiveDate>,
+        end_date: Option<NaiveDate>,
+        currency: Option<&str>,
+    ) -> Result<PerformanceResult> {
+        self.symbol_performance(asset_id, start_date, end_date, currency)
+            .await
     }
 
     async fn calculate_performance_history_for_accounts(
@@ -806,5 +936,95 @@ impl PerformanceServiceTrait for PerformanceService {
             }
         }
         Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+    use wealthfolio_portfolio_engine::model::FxObservation;
+
+    fn day(d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 1, d).expect("valid date")
+    }
+
+    fn observation(from: &str, to: &str, d: u32, rate: Decimal) -> FxObservation {
+        FxObservation {
+            from: Currency::parse(from).expect("valid currency"),
+            to: Currency::parse(to).expect("valid currency"),
+            day: day(d),
+            rate,
+        }
+    }
+
+    fn policy() -> Policy {
+        Policy::new(
+            Currency::parse("INR").expect("valid currency"),
+            chrono_tz::Tz::UTC,
+            day(31),
+        )
+    }
+
+    #[test]
+    fn converted_series_includes_the_currency_move() {
+        let surface = engine::FxSurface::from_observations(&[
+            observation("USD", "INR", 1, dec!(80)),
+            observation("USD", "INR", 2, dec!(88)),
+        ]);
+        let policy = policy();
+        let resolver = engine::FxResolver {
+            surface: &surface,
+            policy: &policy,
+        };
+        let points = [(day(1), dec!(100)), (day(2), dec!(110))];
+        let conversion = convert_points(&resolver, "USD", "INR", &points).expect("rates resolve");
+        assert_eq!(
+            conversion.points,
+            vec![(day(1), dec!(8000)), (day(2), dec!(9680))]
+        );
+        assert_eq!(conversion.max_rate_age_days, 0);
+
+        let inr = Currency::parse("INR").expect("valid currency");
+        let result = from_kernel(engine::measure_price_series(
+            "^GSPC",
+            &inr,
+            &conversion.points,
+        ));
+        // 10% in dollars and 10% for the dollar against the rupee: 21% in rupees.
+        assert_eq!(result.returns.value_return, Some(dec!(0.21)));
+        assert_eq!(result.scope.currency, "INR");
+    }
+
+    #[test]
+    fn inverse_rates_and_nearest_observation_are_used() {
+        // Only INR->USD is stored, and only on day 1.
+        let surface =
+            engine::FxSurface::from_observations(&[observation("INR", "USD", 1, dec!(0.0125))]);
+        let policy = policy();
+        let resolver = engine::FxResolver {
+            surface: &surface,
+            policy: &policy,
+        };
+        let points = [(day(1), dec!(100)), (day(20), dec!(110))];
+        let conversion = convert_points(&resolver, "USD", "INR", &points).expect("rates resolve");
+        assert_eq!(
+            conversion.points,
+            vec![(day(1), dec!(8000)), (day(20), dec!(8800))]
+        );
+        assert_eq!(conversion.max_rate_age_days, 19);
+    }
+
+    #[test]
+    fn no_rate_path_converts_nothing() {
+        let surface =
+            engine::FxSurface::from_observations(&[observation("EUR", "INR", 1, dec!(90))]);
+        let policy = policy();
+        let resolver = engine::FxResolver {
+            surface: &surface,
+            policy: &policy,
+        };
+        let points = [(day(1), dec!(100)), (day(2), dec!(110))];
+        assert!(convert_points(&resolver, "JPY", "INR", &points).is_none());
     }
 }

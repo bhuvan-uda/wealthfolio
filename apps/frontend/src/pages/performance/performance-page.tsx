@@ -53,6 +53,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   GainPercent,
   Icons,
@@ -92,6 +96,9 @@ import {
   prunePerformanceSelectedItems,
 } from "./performance-selection";
 import { usePerformanceScopeBridge } from "./hooks/use-performance-scope-bridge";
+
+/** "base" converts benchmarks into the base currency; "local" keeps their own. */
+type BenchmarkCurrencyMode = "base" | "local";
 
 type TFunction = ReturnType<typeof useTranslation>["t"];
 
@@ -1201,6 +1208,12 @@ export default function PerformancePage() {
     null,
   );
   const { settings } = useSettingsContext();
+  // Benchmarks are measured in the base currency by default, so a foreign index
+  // includes the currency's move and compares like for like with the portfolio.
+  const [benchmarkCurrencyMode, setBenchmarkCurrencyMode] =
+    usePersistentState<BenchmarkCurrencyMode>("performance:benchmarkCurrency", "base");
+  const baseCurrency = settings?.baseCurrency || undefined;
+  const benchmarkCurrency = benchmarkCurrencyMode === "base" ? baseCurrency : undefined;
   const todayISO = formatZonedDateKey(new Date(), settings?.timezone);
   const today = useMemo(() => parseLocalDate(todayISO), [todayISO]);
   const [savedDateRange, setSavedDateRange] = usePersistentState<DateRange | undefined | null>(
@@ -1323,7 +1336,27 @@ export default function PerformancePage() {
   } = useCalculatePerformanceHistory({
     selectedItems: isAccountsLoading || isAccountsError ? [] : selectedItems,
     dateRange: getPerformanceDateRangeForRequest(dateRange),
+    benchmarkCurrency,
   });
+  const hasBenchmarks = selectedItems.some((item) => item.type === "symbol");
+  const showBenchmarkCurrency = hasBenchmarks && Boolean(baseCurrency);
+  const benchmarkCurrencyLabel = benchmarkCurrency
+    ? t("performance:benchmarks_in_currency", { currency: benchmarkCurrency })
+    : t("performance:benchmarks_in_local_currency");
+  const benchmarkCurrencyOptions = (
+    <DropdownMenuRadioGroup
+      value={benchmarkCurrencyMode}
+      onValueChange={(value) => setBenchmarkCurrencyMode(value as BenchmarkCurrencyMode)}
+    >
+      <DropdownMenuLabel>{t("performance:benchmark_currency")}</DropdownMenuLabel>
+      <DropdownMenuRadioItem value="base">
+        {t("performance:benchmark_currency_base", { currency: baseCurrency })}
+      </DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value="local">
+        {t("performance:benchmark_currency_local")}
+      </DropdownMenuRadioItem>
+    </DropdownMenuRadioGroup>
+  );
 
   const selectedPerformanceData = useMemo(() => {
     if (!performanceData?.length || !selectedItems) return null;
@@ -1792,6 +1825,12 @@ export default function PerformancePage() {
                 <Icons.TrendingUp className="me-2 h-4 w-4" />
                 {t("performance:add_benchmark")}
               </DropdownMenuItem>
+              {showBenchmarkCurrency && (
+                <>
+                  <DropdownMenuSeparator />
+                  {benchmarkCurrencyOptions}
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -1820,6 +1859,29 @@ export default function PerformancePage() {
               className={addButtonClassName}
             />
             <BenchmarkSymbolSelector onSelect={handleSymbolSelect} className={addButtonClassName} />
+            {showBenchmarkCurrency && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={cn(
+                        "flex h-8 items-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium",
+                        addButtonClassName,
+                      )}
+                      aria-label={t("performance:benchmark_currency")}
+                    />
+                  }
+                >
+                  <Icons.ArrowLeftRight className="h-4 w-4" />
+                  {benchmarkCurrencyLabel}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  {benchmarkCurrencyOptions}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         </div>
 
