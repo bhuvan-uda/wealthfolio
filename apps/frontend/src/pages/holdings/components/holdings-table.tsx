@@ -89,6 +89,15 @@ const getTotalReturnPercent = (
     : holding.totalReturnPct;
 };
 
+// Yearly XIRR of the holding's own buys, sells, income and current value.
+const getXirrPercent = (
+  holding: Holding,
+  showConvertedValues: boolean,
+): number | null | undefined => {
+  if (isCashHolding(holding)) return null;
+  return showConvertedValues ? holding.xirrBase : holding.xirr;
+};
+
 const getDisposedCostBasis = (holding: Holding): MonetaryValue | null => {
   if (holding.returnBasis == null || holding.realizedGain == null) {
     return null;
@@ -118,6 +127,7 @@ const CLOSED_POSITION_COLUMN_IDS = new Set([
   "saleProceeds",
   "closedRealizedPnl",
   "realizedReturn",
+  "xirr",
   "symbolName",
   "holdingType",
   "currency",
@@ -990,6 +1000,42 @@ const getColumns = (
     sortingFn: (rowA, rowB) =>
       (getTotalReturnPercent(rowA.original, showConvertedValues) ?? 0) -
       (getTotalReturnPercent(rowB.original, showConvertedValues) ?? 0),
+  },
+  {
+    id: "xirr",
+    accessorFn: (row) => getXirrPercent(row, showConvertedValues) ?? undefined,
+    sortUndefined: "last",
+    enableHiding: true,
+    header: ({ column }) => (
+      <DataTableColumnHeader
+        className="justify-end text-end"
+        column={column}
+        title={t("holdings:xirr_pct")}
+      />
+    ),
+    meta: {
+      label: t("holdings:xirr_pct"),
+    },
+    cell: ({ row }) => {
+      const percentage = getXirrPercent(row.original, showConvertedValues);
+
+      return (
+        <div className="flex min-h-10 items-center justify-end px-4">
+          {percentage == null ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <HoldingPerformancePercent
+              variant="badge"
+              className={PERCENT_BADGE}
+              value={percentage}
+            />
+          )}
+        </div>
+      );
+    },
+    sortingFn: (rowA, rowB) =>
+      (getXirrPercent(rowA.original, showConvertedValues) ?? 0) -
+      (getXirrPercent(rowB.original, showConvertedValues) ?? 0),
   },
   {
     id: "dayPnl",

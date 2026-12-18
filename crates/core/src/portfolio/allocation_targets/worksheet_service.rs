@@ -2331,6 +2331,8 @@ mod tests {
             as_of_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
             metadata: None,
             source_account_ids: vec![],
+            xirr: None,
+            xirr_base: None,
         }
     }
 

@@ -376,6 +376,8 @@ mod tests {
             as_of_date: NaiveDate::from_ymd_opt(2026, 7, 13).unwrap(),
             metadata: None,
             source_account_ids: Vec::new(),
+            xirr: None,
+            xirr_base: None,
         }
     }
 

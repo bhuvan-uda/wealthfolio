@@ -910,6 +910,10 @@ export interface Holding {
   totalReturn?: MonetaryValue | null;
   totalReturnPct?: number | null;
   returnBasis?: MonetaryValue | null;
+  /** Yearly XIRR (a fraction) of the holding's own cash flows, in its local currency. */
+  xirr?: number | null;
+  /** The same XIRR with each flow translated to the base currency on its date. */
+  xirrBase?: number | null;
   dayChange?: MonetaryValue | null;
   dayChangePct?: number | null;
   prevCloseValue?: MonetaryValue | null;

@@ -155,6 +155,7 @@
   "total_pnl": "損益合計",
   "total_return": "トータルリターン",
   "total_return_pct": "トータルリターン %",
+  "xirr_pct": "XIRR %",
   "day_pnl": "当日損益",
   "unrealized_pnl": "評価損益",
   "realized_pnl": "実現損益",

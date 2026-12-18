@@ -155,6 +155,7 @@
   "total_pnl": "Total P&L",
   "total_return": "Total Return",
   "total_return_pct": "Total Return %",
+  "xirr_pct": "XIRR %",
   "day_pnl": "Day P&L",
   "unrealized_pnl": "Unrealized P&L",
   "realized_pnl": "Realized P&L",

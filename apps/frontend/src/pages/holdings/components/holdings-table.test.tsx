@@ -72,6 +72,7 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
         </div>
         <div data-testid="realized-return-cell">{realizedReturnCell}</div>
         <div data-testid="total-return-pct">{getNumericValue("totalReturnPct")}</div>
+        <div data-testid="xirr">{getNumericValue("xirr")}</div>
         <div data-testid="sorted-by-total-return-pct">
           {[...data]
             .sort(
@@ -182,6 +183,62 @@ describe("HoldingsTable columns", () => {
     expect(screen.getByTestId("total-return-pct")).toBeEmptyDOMElement();
   });
 
+  it("shows each holding's XIRR right after total return percentage", () => {
+    render(<HoldingsTable holdings={[]} isLoading={false} visibilityFilters={["open"]} />);
+
+    expect(screen.getByTestId("column-ids")).toHaveTextContent("totalReturnPct,xirr,");
+  });
+
+  it("shows XIRR in the asset's own currency by default", () => {
+    const holding: Holding = {
+      id: "cad-fund",
+      accountId: "account-1",
+      holdingType: HoldingType.SECURITY,
+      quantity: 1,
+      localCurrency: "CAD",
+      baseCurrency: "USD",
+      marketValue: { local: 100, base: 73 },
+      xirr: 0.12,
+      xirrBase: 0.08,
+      weight: 1,
+      asOfDate: "2026-08-20",
+    };
+
+    render(<HoldingsTable holdings={[holding]} isLoading={false} visibilityFilters={["open"]} />);
+    expect(screen.getByTestId("xirr")).toHaveTextContent("0.12");
+  });
+
+  it("leaves XIRR empty for cash and when it can't be worked out", () => {
+    const cashHolding: Holding = {
+      id: "cash-usd",
+      accountId: "account-1",
+      holdingType: HoldingType.CASH,
+      quantity: 100,
+      localCurrency: "USD",
+      baseCurrency: "USD",
+      marketValue: { local: 100, base: 100 },
+      xirr: 0.05,
+      xirrBase: 0.05,
+      weight: 0.1,
+      asOfDate: "2026-08-20",
+    };
+    const { unmount } = render(
+      <HoldingsTable holdings={[cashHolding]} isLoading={false} visibilityFilters={["open"]} />,
+    );
+    expect(screen.getByTestId("xirr")).toBeEmptyDOMElement();
+    unmount();
+
+    const noRate: Holding = {
+      ...cashHolding,
+      id: "no-rate",
+      holdingType: HoldingType.SECURITY,
+      xirr: null,
+      xirrBase: null,
+    };
+    render(<HoldingsTable holdings={[noRate]} isLoading={false} visibilityFilters={["open"]} />);
+    expect(screen.getByTestId("xirr")).toBeEmptyDOMElement();
+  });
+
   it("uses realized-performance columns for closed positions", () => {
     render(<HoldingsTable holdings={[]} isLoading={false} visibilityFilters={["closed"]} />);
 
@@ -193,6 +250,7 @@ describe("HoldingsTable columns", () => {
         "closedRealizedPnl",
         "realizedReturn",
         "symbolName",
+        "xirr",
         "holdingType",
         "currency",
         "actions",

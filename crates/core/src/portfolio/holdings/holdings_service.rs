@@ -428,6 +428,7 @@ impl HoldingsService {
                     holding.holding_type == HoldingType::Cash && holding.local_currency == currency
                 });
             }
+            super::holdings_xirr::apply_xirr(&read, &converter, &mut scope.holdings);
             Ok(scope)
         })
         .await
@@ -685,6 +686,8 @@ impl HoldingsService {
                 as_of_date: today,
                 metadata: asset_info.metadata.clone(),
                 source_account_ids: Vec::new(),
+                xirr: None,
+                xirr_base: None,
             };
             holdings.push(holding_view);
         }
@@ -755,6 +758,8 @@ impl HoldingsService {
                 as_of_date: today,
                 metadata: None,
                 source_account_ids: Vec::new(),
+                xirr: None,
+                xirr_base: None,
             };
             holdings.push(holding_view);
         }
@@ -1467,6 +1472,8 @@ impl HoldingsServiceTrait for HoldingsService {
                 as_of_date: snapshot.snapshot_date,
                 metadata: asset.metadata.clone(),
                 source_account_ids: Vec::new(),
+                xirr: None,
+                xirr_base: None,
             };
             holdings.push(holding);
         }
@@ -1519,6 +1526,8 @@ impl HoldingsServiceTrait for HoldingsService {
                 as_of_date: snapshot.snapshot_date,
                 metadata: None,
                 source_account_ids: Vec::new(),
+                xirr: None,
+                xirr_base: None,
             };
             holdings.push(holding);
         }
@@ -3032,6 +3041,81 @@ mod tests {
                 Some(money(dec!(-10), dec!(-10))),
                 "the currency toggle must preserve the loss on this CAD holding"
             );
+        }
+
+        fn close_to(actual: Option<Decimal>, expected: Decimal) -> bool {
+            actual.is_some_and(|value| (value - expected).abs() < dec!(0.0001))
+        }
+
+        #[tokio::test]
+        async fn holding_xirr_counts_buys_income_and_todays_value() {
+            let account = account("cad-account", "CAD", TrackingMode::Transactions);
+            let mut purchase = buy(&account.id, "CAD", dec!(200));
+            purchase.quantity = Some(dec!(2));
+            purchase.unit_price = Some(dec!(100));
+            let dividend = test_income_activity(
+                "dividend",
+                &account.id,
+                Some(ASSET_ID),
+                ACTIVITY_TYPE_DIVIDEND,
+                dec!(4),
+                "CAD",
+                NaiveDate::from_ymd_opt(2025, 1, 10).unwrap(),
+            );
+            let fixture = Fixture::new(vec![purchase, dividend], Vec::new());
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![account.clone()]);
+            run(&coordinator).await;
+
+            let holding = holding(&holdings, &account.id).await;
+            assert_eq!(holding.market_value, money(dec!(220), dec!(220)));
+            // -200 on 2 Jan, +4 on 10 Jan, +220 (2 x 110) on 15 Jan, worked
+            // by hand on a 365.25-day year.
+            assert!(
+                close_to(holding.xirr, dec!(23.695106)),
+                "{:?}",
+                holding.xirr
+            );
+            assert_eq!(holding.xirr, holding.xirr_base);
+        }
+
+        #[tokio::test]
+        async fn holding_xirr_combines_accounts_and_skips_snapshot_tracking() {
+            let first = account("first", "CAD", TrackingMode::Transactions);
+            let second = account("second", "CAD", TrackingMode::Transactions);
+            let fixture = Fixture::new(
+                vec![
+                    buy(&first.id, "CAD", dec!(100)),
+                    buy(&second.id, "CAD", dec!(100)),
+                ],
+                Vec::new(),
+            );
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![first.clone(), second.clone()]);
+            run(&coordinator).await;
+
+            // (110 / 100) ^ (365.25 / 13) - 1 for one share, and for both.
+            let expected = dec!(13.553761);
+            assert!(close_to(holding(&holdings, &first.id).await.xirr, expected));
+            let merged = holdings
+                .get_holdings_for_accounts(&[first.id.clone(), second.id.clone()], "CAD", "all")
+                .await
+                .unwrap();
+            let merged = merged
+                .iter()
+                .find(|h| h.instrument.as_ref().is_some_and(|i| i.id == ASSET_ID))
+                .unwrap();
+            assert_eq!(merged.quantity, dec!(2));
+            assert!(close_to(merged.xirr, expected), "{:?}", merged.xirr);
+
+            let tracked = account("tracked", "CAD", TrackingMode::Holdings);
+            let fixture = Fixture::new(Vec::new(), Vec::new());
+            let (coordinator, holdings, snapshots) = fixture.services(vec![tracked.clone()]);
+            fixture.save_holding(&snapshots, &tracked, dec!(100)).await;
+            run(&coordinator).await;
+            let snapshot_holding = holding(&holdings, &tracked.id).await;
+            assert_eq!(snapshot_holding.xirr, None);
+            assert_eq!(snapshot_holding.xirr_base, None);
         }
 
         #[tokio::test]
@@ -6297,6 +6381,8 @@ mod tests {
             weight: Some(dec!(0.1)),
             as_of_date: as_of,
             source_account_ids: vec![],
+            xirr: None,
+            xirr_base: None,
             metadata: None,
         };
 
@@ -6397,6 +6483,8 @@ mod tests {
             weight: Some(dec!(1)),
             as_of_date: valuation_date_today(),
             source_account_ids: vec![],
+            xirr: None,
+            xirr_base: None,
             metadata: None,
         };
 

@@ -155,6 +155,7 @@
   "total_pnl": "총 손익",
   "total_return": "총 수익률",
   "total_return_pct": "총 수익률 %",
+  "xirr_pct": "XIRR %",
   "day_pnl": "일간 손익",
   "unrealized_pnl": "미실현 손익",
   "realized_pnl": "실현손익",

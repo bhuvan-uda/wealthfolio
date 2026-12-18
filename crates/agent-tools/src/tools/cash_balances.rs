@@ -284,6 +284,8 @@ mod tests {
             as_of_date: chrono::NaiveDate::from_ymd_opt(2026, 11, 6).unwrap(),
             metadata: None,
             source_account_ids: Vec::new(),
+            xirr: None,
+            xirr_base: None,
         }
     }
 

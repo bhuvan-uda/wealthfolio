@@ -659,6 +659,8 @@ mod tests {
             weight: Some(dec!(1)),
             as_of_date: NaiveDate::from_ymd_opt(2026, 6, 25).unwrap(),
             source_account_ids: vec!["account-1".to_string()],
+            xirr: None,
+            xirr_base: None,
         }
     }
 
