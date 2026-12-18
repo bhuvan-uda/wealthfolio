@@ -731,15 +731,24 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "calculate_performance_history": {
-      const { itemType, itemId, startDate, endDate, trackingMode, filter } = payload as {
+      const { itemType, itemId, startDate, endDate, trackingMode, filter, currency } = payload as {
         itemType: string;
         itemId: string;
         startDate?: string;
         endDate?: string;
         trackingMode?: string;
         filter?: unknown;
+        currency?: string;
       };
-      body = JSON.stringify({ itemType, itemId, startDate, endDate, trackingMode, filter });
+      body = JSON.stringify({
+        itemType,
+        itemId,
+        startDate,
+        endDate,
+        trackingMode,
+        filter,
+        currency,
+      });
       break;
     }
     case "calculate_performance_summary": {

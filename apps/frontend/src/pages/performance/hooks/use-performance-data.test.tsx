@@ -208,6 +208,48 @@ describe("useCalculatePerformanceHistory", () => {
       "2026-03-10",
       "TRANSACTIONS",
       undefined,
+      undefined,
+    );
+  });
+
+  it("asks for benchmarks in the benchmark currency and leaves accounts alone", async () => {
+    renderHook(
+      () =>
+        useCalculatePerformanceHistory({
+          selectedItems: [
+            { id: "portfolio:all", type: "account", name: "Total Portfolio" },
+            { id: "^GSPC", type: "symbol", name: "S&P 500" },
+          ],
+          dateRange: {
+            from: new Date(2026, 2, 4),
+            to: new Date(2026, 2, 10),
+          },
+          benchmarkCurrency: "INR",
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => {
+      expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(2);
+    });
+
+    expect(mocks.calculatePerformanceHistory).toHaveBeenCalledWith(
+      "account",
+      "portfolio:all",
+      "2026-03-04",
+      "2026-03-10",
+      undefined,
+      undefined,
+      undefined,
+    );
+    expect(mocks.calculatePerformanceHistory).toHaveBeenCalledWith(
+      "symbol",
+      "^GSPC",
+      "2026-03-04",
+      "2026-03-10",
+      undefined,
+      undefined,
+      "INR",
     );
   });
 
@@ -228,6 +270,7 @@ describe("useCalculatePerformanceHistory", () => {
     expect(mocks.calculatePerformanceHistory).toHaveBeenCalledWith(
       "account",
       "portfolio:all",
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -500,6 +543,7 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
       expect(mocks.calculatePerformanceHistory).toHaveBeenCalledWith(
         "account",
         "acc-1",
+        undefined,
         undefined,
         undefined,
         undefined,

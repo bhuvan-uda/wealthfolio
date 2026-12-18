@@ -73,6 +73,8 @@ struct PerfBody {
     tracking_mode: Option<String>,
     filter: Option<AccountScope>,
     profile: Option<PerformanceSummaryProfile>,
+    /// Currency a symbol's prices are converted into before measuring.
+    currency: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -198,6 +200,11 @@ async fn calculate_performance_history(
             sync_performance_summary_quality(&mut result);
         }
         result
+    } else if body.item_type == "symbol" {
+        state
+            .performance_service
+            .calculate_symbol_performance(&body.item_id, start, end, body.currency.as_deref())
+            .await?
     } else {
         let (authoritative_tracking_mode, authoritative_account_type) =
             if body.item_type == "account" {

@@ -91,12 +91,15 @@ export const calculatePerformanceHistory = async (
   endDate: string | undefined,
   trackingMode?: "HOLDINGS" | "TRANSACTIONS",
   filter?: AccountScope,
+  /** Symbols only: measure the prices converted into this currency. */
+  currency?: string,
 ): Promise<PerformanceResult> => {
   const args: Record<string, unknown> = { itemType, itemId };
   if (startDate) args.startDate = startDate;
   if (endDate) args.endDate = endDate;
   if (trackingMode) args.trackingMode = trackingMode;
   if (filter) args.filter = filter;
+  if (currency) args.currency = currency;
   const response = await invoke<PerformanceResult>("calculate_performance_history", args);
 
   if (typeof response === "string" || !response || Object.keys(response).length === 0) {
