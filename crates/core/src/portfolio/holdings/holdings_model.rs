@@ -163,6 +163,15 @@ pub struct Holding {
     pub total_return: Option<MonetaryValue>,
     pub total_return_pct: Option<Decimal>,
     pub return_basis: Option<MonetaryValue>,
+    /// Annual XIRR (a fraction) of the holding's own cash flows in its local
+    /// currency: buys and transfers in out, sells, transfers out and income
+    /// in, and today's market value in for an open position. `None` when its
+    /// history cannot account for the position.
+    #[serde(default)]
+    pub xirr: Option<Decimal>,
+    /// The same XIRR with each flow translated to the base currency on its date.
+    #[serde(default)]
+    pub xirr_base: Option<Decimal>,
 
     // Daily performance
     pub day_change: Option<MonetaryValue>,
@@ -234,6 +243,8 @@ pub struct HoldingListItem {
     pub total_return: Option<MonetaryValue>,
     pub total_return_pct: Option<Decimal>,
     pub return_basis: Option<MonetaryValue>,
+    pub xirr: Option<Decimal>,
+    pub xirr_base: Option<Decimal>,
     pub day_change: Option<MonetaryValue>,
     pub day_change_pct: Option<Decimal>,
     pub prev_close_value: Option<MonetaryValue>,
@@ -297,6 +308,8 @@ impl From<Holding> for HoldingListItem {
             total_return: holding.total_return,
             total_return_pct: holding.total_return_pct,
             return_basis: holding.return_basis,
+            xirr: holding.xirr,
+            xirr_base: holding.xirr_base,
             day_change: holding.day_change,
             day_change_pct: holding.day_change_pct,
             prev_close_value: holding.prev_close_value,

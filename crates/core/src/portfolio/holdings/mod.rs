@@ -3,6 +3,7 @@ pub mod holdings_model;
 mod holdings_read;
 pub mod holdings_service;
 pub mod holdings_valuation_service;
+mod holdings_xirr;
 
 pub use holdings_model::*;
 pub use holdings_read::*;

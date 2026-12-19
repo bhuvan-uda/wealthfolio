@@ -544,6 +544,8 @@ mod tests {
             total_return_pct: None,
             return_basis: None,
             source_account_ids: vec![],
+            xirr: None,
+            xirr_base: None,
             metadata: None,
         }
     }

@@ -33,7 +33,7 @@ pub use engine::Engine;
 pub use error::EngineError;
 pub use impact::{impact, FactChange, Impact, BEGINNING};
 pub use measure::{
-    measure_account, measure_price_series, measure_scope, CashFxEffect, MeasureInputs,
+    measure_account, measure_price_series, measure_scope, solve_xirr, CashFxEffect, MeasureInputs,
     MeasureProfile,
 };
 pub use normalize::{

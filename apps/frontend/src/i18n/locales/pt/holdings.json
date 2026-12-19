@@ -155,6 +155,7 @@
   "total_pnl": "L/P total",
   "total_return": "Rentabilidade total",
   "total_return_pct": "Rentabilidade total %",
+  "xirr_pct": "XIRR %",
   "day_pnl": "L/P do dia",
   "unrealized_pnl": "L/P não realizado",
   "realized_pnl": "L/P realizado",

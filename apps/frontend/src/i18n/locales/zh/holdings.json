@@ -155,6 +155,7 @@
   "total_pnl": "总盈亏",
   "total_return": "总回报",
   "total_return_pct": "总回报 %",
+  "xirr_pct": "XIRR %",
   "day_pnl": "当日盈亏",
   "unrealized_pnl": "未实现盈亏",
   "realized_pnl": "已实现盈亏",

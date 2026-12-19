@@ -913,20 +913,37 @@ fn xirr(history: &[DailyValuation], flows: &[PeriodFlow]) -> IrrComputation {
     if cash_flows.len() < 2 {
         return unavailable(QualityNote::IrrInsufficientFlows);
     }
+    match solve_xirr(&cash_flows) {
+        Ok(rate) => IrrComputation {
+            annualized: Decimal::from_f64(rate).map(|v| v.round_dp(STORED_PRECISION)),
+            warnings: Vec::new(),
+            reasons: Vec::new(),
+        },
+        Err(note) => failed(note),
+    }
+}
+
+/// Annual rate that makes the net present value of dated cash flows zero
+/// (Excel's XIRR, on a 365.25-day year). Outflows are negative, inflows
+/// positive; the first flow's date is the origin. The error is why no rate
+/// was found.
+pub fn solve_xirr(cash_flows: &[(NaiveDate, f64)]) -> Result<f64, QualityNote> {
     let has_positive = cash_flows.iter().any(|(_, a)| *a > 0.0);
     let has_negative = cash_flows.iter().any(|(_, a)| *a < 0.0);
     if !has_positive || !has_negative {
-        return failed(QualityNote::IrrNoSignChange);
+        return Err(QualityNote::IrrNoSignChange);
     }
 
-    let origin = cash_flows[0].0;
+    let Some(origin) = cash_flows.iter().map(|(date, _)| *date).min() else {
+        return Err(QualityNote::IrrInsufficientFlows);
+    };
     let npv = |rate: f64| -> Option<f64> {
         if rate <= -0.999_999_999 {
             return None;
         }
         let base = 1.0 + rate;
         let mut total = 0.0;
-        for (date, amount) in &cash_flows {
+        for (date, amount) in cash_flows {
             let years = (*date - origin).num_days() as f64 / 365.25;
             total += amount / base.powf(years);
         }
@@ -936,7 +953,7 @@ fn xirr(history: &[DailyValuation], flows: &[PeriodFlow]) -> IrrComputation {
     let mut low = -0.999_999;
     let mut high = 10.0;
     let Some(mut npv_low) = npv(low) else {
-        return failed(QualityNote::IrrCannotEvaluate);
+        return Err(QualityNote::IrrCannotEvaluate);
     };
     let mut npv_high = npv(high).unwrap_or(f64::NAN);
     let mut expanded = 0;
@@ -949,19 +966,15 @@ fn xirr(history: &[DailyValuation], flows: &[PeriodFlow]) -> IrrComputation {
         expanded += 1;
     }
     if !npv_high.is_finite() || npv_low.signum() == npv_high.signum() {
-        return failed(QualityNote::IrrNoConvergence);
+        return Err(QualityNote::IrrNoConvergence);
     }
     for _ in 0..128 {
         let mid = (low + high) / 2.0;
         let Some(npv_mid) = npv(mid) else {
-            return failed(QualityNote::IrrNoConvergence);
+            return Err(QualityNote::IrrNoConvergence);
         };
         if npv_mid.abs() < 1e-7 || (high - low).abs() < 1e-10 {
-            return IrrComputation {
-                annualized: Decimal::from_f64(mid).map(|v| v.round_dp(STORED_PRECISION)),
-                warnings: Vec::new(),
-                reasons: Vec::new(),
-            };
+            return Ok(mid);
         }
         if npv_low.signum() == npv_mid.signum() {
             low = mid;
@@ -970,7 +983,7 @@ fn xirr(history: &[DailyValuation], flows: &[PeriodFlow]) -> IrrComputation {
             high = mid;
         }
     }
-    failed(QualityNote::IrrNoConvergence)
+    Err(QualityNote::IrrNoConvergence)
 }
 
 fn annualize(start: NaiveDate, end: NaiveDate, value: Option<Decimal>) -> Option<Decimal> {
