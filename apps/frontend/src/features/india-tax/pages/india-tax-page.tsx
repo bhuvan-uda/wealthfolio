@@ -1,9 +1,12 @@
+import { openFileSaveDialog } from "@/adapters";
 import { useAccounts } from "@/hooks/use-accounts";
+import { csvFile, toCsv } from "@/pages/allocation-targets/components/allocation-worksheet-export";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { QueryKeys } from "@/lib/query-keys";
 import { useQuery } from "@tanstack/react-query";
-import { AmountDisplay } from "@wealthfolio/ui";
+import { AmountDisplay, useNumberFormatting } from "@wealthfolio/ui";
+import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
@@ -28,7 +31,9 @@ import {
 } from "@wealthfolio/ui/components/ui/table";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { getIndianTaxReport } from "../adapters/india-tax";
+import { taxExportFileName, taxExportRows } from "../lib/tax-export";
 import {
   financialYearLabel,
   financialYearOf,
@@ -189,6 +194,37 @@ export default function IndiaTaxPage() {
       number: warning.count ?? 0,
     });
 
+  const { decimalSeparator } = useNumberFormatting();
+  const exportReport = async () => {
+    if (!data) return;
+    try {
+      const exportedOn = new Date().toLocaleDateString("en-CA");
+      const rows = taxExportRows(
+        data,
+        {
+          exportedOn,
+          accountFilter:
+            accountItems.find((item) => item.value === accountFilter)?.label ?? accountFilter,
+          categoryFilter:
+            categoryFilterItems.find((item) => item.value === categoryFilter)?.label ??
+            categoryFilter,
+        },
+        {
+          text: (key, values) => t(`insights:india_tax.${key}`, values ?? {}),
+          bucket: bucketLabel,
+          category: categoryLabel,
+          warning: warningText,
+        },
+      );
+      await openFileSaveDialog(
+        csvFile(toCsv(rows, decimalSeparator)),
+        taxExportFileName(data.financialYear, exportedOn),
+      );
+    } catch {
+      toast.error(t("insights:india_tax.export_failed"));
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4 pb-8">
       <Alert variant="warning">
@@ -303,6 +339,23 @@ export default function IndiaTaxPage() {
             </Select>
             <span className="text-muted-foreground text-xs">
               {t("insights:india_tax.surcharge_hint")}
+            </span>
+          </div>
+          <div className="flex flex-col justify-start gap-2">
+            <Label className="invisible" aria-hidden>
+              {t("insights:india_tax.export_button")}
+            </Label>
+            <Button
+              variant="outline"
+              disabled={!data}
+              onClick={() => void exportReport()}
+              className="self-start"
+            >
+              <Icons.Download className="size-4" />
+              {t("insights:india_tax.export_button")}
+            </Button>
+            <span className="text-muted-foreground text-xs">
+              {t("insights:india_tax.export_hint")}
             </span>
           </div>
         </CardContent>

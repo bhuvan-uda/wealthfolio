@@ -81,6 +81,13 @@ same rates applied in FY 2025-26, so older years use the same calculation.
   Interest with no asset, such as bank interest, is left out when a category is
   picked.
 
+- **Export**: "Export for accountant" saves everything on the page, for the year
+  and filters picked, as one CSV file: the inputs, the summary, the things to
+  check, gains by category, advance tax, each account, each sale with its
+  amounts in its own currency and the exchange rates used, each dividend and
+  interest payment, and each asset's category. Numbers use the decimal mark set
+  in Wealthfolio.
+
 ## What the estimate leaves out
 
 These are shown on the page where they apply, so nothing is guessed silently:
