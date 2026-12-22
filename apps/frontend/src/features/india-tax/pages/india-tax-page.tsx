@@ -157,6 +157,28 @@ export default function IndiaTaxPage() {
   const bucketLabel = (bucket: GainBucket) => t(`insights:india_tax.bucket_${bucket}`);
   const categoryLabel = (category: IndianTaxCategory) =>
     t(`insights:india_tax.category_${category}`);
+  // Base UI's select shows the chosen value's label only when it is given
+  // the items; without them the trigger shows the raw value (an account id).
+  const yearItems = years.map((year) => ({
+    value: String(year),
+    label: financialYearLabel(year),
+  }));
+  const accountItems = [
+    { value: ALL, label: t("insights:india_tax.filter_all_accounts") },
+    ...accountOptions.map((account) => ({ value: account.id, label: account.name })),
+  ];
+  const categoryItems = TAX_CATEGORIES.map((category) => ({
+    value: category,
+    label: categoryLabel(category),
+  }));
+  const categoryFilterItems = [
+    { value: ALL, label: t("insights:india_tax.filter_all_categories") },
+    ...categoryItems,
+  ];
+  const surchargeItems = SURCHARGE_RATES.map((rate) => ({
+    value: String(rate),
+    label: rate === 0 ? t("insights:india_tax.surcharge_none") : percent(rate),
+  }));
   const warningText = (warning: IndianTaxWarning) =>
     t(`insights:india_tax.warning_${warning.code}`, {
       account: warning.accountName ?? "",
@@ -181,6 +203,7 @@ export default function IndiaTaxPage() {
             <Label htmlFor="india-tax-year">{t("insights:india_tax.financial_year")}</Label>
             <Select
               value={String(financialYear)}
+              items={yearItems}
               onValueChange={(value) => {
                 if (value) setFinancialYear(Number(value));
               }}
@@ -201,6 +224,7 @@ export default function IndiaTaxPage() {
             <Label htmlFor="india-tax-account">{t("insights:india_tax.filter_account")}</Label>
             <Select
               value={accountFilter}
+              items={accountItems}
               onValueChange={(value) => {
                 if (value) setAccountFilter(value);
               }}
@@ -222,6 +246,7 @@ export default function IndiaTaxPage() {
             <Label htmlFor="india-tax-category">{t("insights:india_tax.filter_category")}</Label>
             <Select
               value={categoryFilter}
+              items={categoryFilterItems}
               onValueChange={(value) => {
                 if (value === ALL) setCategoryFilter(ALL);
                 else if (value && isTaxCategory(value)) setCategoryFilter(value);
@@ -260,6 +285,7 @@ export default function IndiaTaxPage() {
             <Label htmlFor="india-tax-surcharge">{t("insights:india_tax.surcharge")}</Label>
             <Select
               value={String(saved.surchargeRate)}
+              items={surchargeItems}
               onValueChange={(value) => {
                 if (value != null) void save({ surchargeRate: Number(value) });
               }}
@@ -625,6 +651,7 @@ export default function IndiaTaxPage() {
                       <TableCell className="min-w-56">
                         <Select
                           value={asset.category}
+                          items={categoryItems}
                           onValueChange={(value) => {
                             if (isTaxCategory(value)) void setCategory(asset.assetId, value);
                           }}
