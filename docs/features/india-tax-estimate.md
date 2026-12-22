@@ -74,6 +74,13 @@ same rates applied in FY 2025-26, so older years use the same calculation.
   with no symbol; that is matched only when exactly one payment landed in the
   account that day, and flagged otherwise.
 
+- **Filters**: the page can narrow the estimate to one account and one category.
+  The tax is then worked out on that selection alone, with its own loss set-off
+  and ₹1.25 lakh exemption, which is right for one person's accounts but only a
+  guide for a single category. The whole year's net tax is shown beside it.
+  Interest with no asset, such as bank interest, is left out when a category is
+  picked.
+
 ## What the estimate leaves out
 
 These are shown on the page where they apply, so nothing is guessed silently:
