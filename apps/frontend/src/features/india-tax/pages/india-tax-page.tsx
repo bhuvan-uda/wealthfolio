@@ -1,3 +1,4 @@
+import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { QueryKeys } from "@/lib/query-keys";
@@ -46,6 +47,7 @@ import type {
 
 const INR = "INR";
 const FIRST_YEAR = 2018;
+const ALL = "all";
 
 const percent = (rate: number) => `${Math.round(rate * 1000) / 10}%`;
 
@@ -98,6 +100,13 @@ export default function IndiaTaxPage() {
   );
   const currentYear = financialYearOf(new Date());
   const [financialYear, setFinancialYear] = useState(currentYear);
+  const [accountFilter, setAccountFilter] = useState(ALL);
+  const [categoryFilter, setCategoryFilter] = useState<IndianTaxCategory | typeof ALL>(ALL);
+  const { accounts } = useAccounts({ filterActive: false });
+  const accountOptions = useMemo(
+    () => [...accounts].sort((a, b) => a.name.localeCompare(b.name)),
+    [accounts],
+  );
   const [slabInput, setSlabInput] = useState(String(Math.round(saved.slabRate * 1000) / 10));
 
   useEffect(() => {
@@ -110,8 +119,10 @@ export default function IndiaTaxPage() {
       slabRate: saved.slabRate,
       surchargeRate: saved.surchargeRate,
       assetCategories: saved.assetCategories,
+      accountIds: accountFilter === ALL ? [] : [accountFilter],
+      categories: categoryFilter === ALL ? [] : [categoryFilter],
     }),
-    [financialYear, saved],
+    [financialYear, saved, accountFilter, categoryFilter],
   );
 
   const { data, isLoading, error } = useQuery<IndianTaxReport, Error>({
@@ -181,6 +192,49 @@ export default function IndiaTaxPage() {
                 {years.map((year) => (
                   <SelectItem key={year} value={String(year)}>
                     {financialYearLabel(year)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="india-tax-account">{t("insights:india_tax.filter_account")}</Label>
+            <Select
+              value={accountFilter}
+              onValueChange={(value) => {
+                if (value) setAccountFilter(value);
+              }}
+            >
+              <SelectTrigger id="india-tax-account">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>{t("insights:india_tax.filter_all_accounts")}</SelectItem>
+                {accountOptions.map((account) => (
+                  <SelectItem key={account.id} value={account.id}>
+                    {account.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="india-tax-category">{t("insights:india_tax.filter_category")}</Label>
+            <Select
+              value={categoryFilter}
+              onValueChange={(value) => {
+                if (value === ALL) setCategoryFilter(ALL);
+                else if (value && isTaxCategory(value)) setCategoryFilter(value);
+              }}
+            >
+              <SelectTrigger id="india-tax-category">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>{t("insights:india_tax.filter_all_categories")}</SelectItem>
+                {TAX_CATEGORIES.map((category) => (
+                  <SelectItem key={category} value={category}>
+                    {categoryLabel(category)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -297,6 +351,11 @@ export default function IndiaTaxPage() {
                 label={t("insights:india_tax.net_tax")}
                 value={data.totals.netTax}
               />
+              {data.filtered && data.unfilteredNetTax != null && (
+                <p className="text-muted-foreground pt-2 text-xs">
+                  {t("insights:india_tax.filtered_note")} <Money value={data.unfilteredNetTax} />
+                </p>
+              )}
               {(data.totals.shortTermLossCarriedForward > 0 ||
                 data.totals.longTermLossCarriedForward > 0) && (
                 <p className="text-muted-foreground pt-2 text-xs">

@@ -622,6 +622,52 @@ impl ReportBuilder {
             slab_rate: self.request.slab_rate,
             surcharge_rate: self.request.surcharge_rate,
         };
+
+        // ── Filters ─────────────────────────────────────────────────────
+        let account_filter: HashSet<&str> = self
+            .request
+            .account_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let category_filter: HashSet<IndianTaxCategory> =
+            self.request.categories.iter().copied().collect();
+        let filtered = !account_filter.is_empty() || !category_filter.is_empty();
+        let unfiltered_net_tax = if filtered {
+            Some(r2(compute_tax(&sales, income.clone(), rates)
+                .totals
+                .net_tax))
+        } else {
+            None
+        };
+        if filtered {
+            let keep_account = |id: &str| account_filter.is_empty() || account_filter.contains(id);
+            sales.retain(|sale| {
+                keep_account(&sale.account_id)
+                    && (category_filter.is_empty() || category_filter.contains(&sale.category))
+            });
+            let income_category = |item: &IndianTaxIncome| -> Option<IndianTaxCategory> {
+                let asset_id = item.asset_id.as_deref()?;
+                if let Some(category) = self.request.asset_categories.get(asset_id) {
+                    return Some(*category);
+                }
+                if let Some(known) = self.asset_categories.get(asset_id) {
+                    return Some(known.category);
+                }
+                Some(
+                    assets
+                        .get(asset_id)
+                        .map(guess_category)
+                        .unwrap_or(IndianTaxCategory::Other),
+                )
+            };
+            income.retain(|item| {
+                keep_account(&item.account_id)
+                    && (category_filter.is_empty()
+                        || income_category(item).is_some_and(|c| category_filter.contains(&c)))
+            });
+        }
+
         let computation = compute_tax(&sales, income, rates);
         let instalments = compute_instalments(
             self.request.financial_year,
@@ -716,11 +762,14 @@ impl ReportBuilder {
                 .into_iter()
                 .map(|mut i| {
                     i.cumulative_tax = r2(i.cumulative_tax);
+                    i.due_by_date = r2(i.due_by_date);
                     i.amount = r2(i.amount);
                     i
                 })
                 .collect(),
             warnings: self.warnings,
+            filtered,
+            unfiltered_net_tax,
         })
     }
 }

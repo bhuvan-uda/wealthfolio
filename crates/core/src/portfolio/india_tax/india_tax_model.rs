@@ -104,6 +104,13 @@ pub struct IndianTaxRequest {
     /// The user's own category per asset id; other assets are guessed.
     #[serde(default)]
     pub asset_categories: HashMap<String, IndianTaxCategory>,
+    /// Only these accounts; empty means all.
+    #[serde(default)]
+    pub account_ids: Vec<String>,
+    /// Only sales and income in these categories; empty means all. Income
+    /// with no asset, such as bank interest, is left out when this is set.
+    #[serde(default)]
+    pub categories: Vec<IndianTaxCategory>,
 }
 
 fn default_slab_rate() -> Decimal {
@@ -331,4 +338,10 @@ pub struct IndianTaxReport {
     pub assets: Vec<IndianTaxAssetCategory>,
     pub instalments: Vec<IndianTaxInstalment>,
     pub warnings: Vec<IndianTaxWarning>,
+    /// True when `account_ids` or `categories` narrowed the report. The tax
+    /// is then worked out on the selection alone, with its own set-off and
+    /// exemption.
+    pub filtered: bool,
+    /// Net tax for the whole year with no filter, when `filtered` is true.
+    pub unfiltered_net_tax: Option<Decimal>,
 }

@@ -13,6 +13,10 @@ export interface IndianTaxRequest {
   /** Surcharge rate as a fraction; capped at 15% on equity gains and dividends. */
   surchargeRate: number;
   assetCategories: Record<string, IndianTaxCategory>;
+  /** Only these accounts; empty or missing means all. */
+  accountIds?: string[];
+  /** Only these categories; empty or missing means all. Interest with no asset is left out. */
+  categories?: IndianTaxCategory[];
 }
 
 export interface IndianTaxSale {
@@ -149,6 +153,10 @@ export interface IndianTaxReport {
   assets: IndianTaxAssetCategory[];
   instalments: IndianTaxInstalment[];
   warnings: IndianTaxWarning[];
+  /** True when an account or category filter narrowed the report. */
+  filtered: boolean;
+  /** Net tax for the whole year with no filter, when `filtered` is true. */
+  unfilteredNetTax: number | null;
 }
 
 /** What the Tax page keeps in settings between visits (not synced). */

@@ -430,6 +430,8 @@ fn request() -> IndianTaxRequest {
         slab_rate: dec!(0.30),
         surcharge_rate: Decimal::ZERO,
         asset_categories: HashMap::new(),
+        account_ids: Vec::new(),
+        categories: Vec::new(),
     }
 }
 
@@ -540,6 +542,48 @@ async fn estimates_a_past_financial_year_from_sales_and_income() {
     let instalments: Vec<Decimal> = report.instalments.iter().map(|i| i.amount).collect();
     assert_eq!(instalments.len(), 5);
     assert_eq!(instalments.iter().copied().sum::<Decimal>(), totals.net_tax);
+}
+
+#[tokio::test]
+async fn filters_narrow_the_report_and_keep_the_full_year_tax() {
+    let full = service()
+        .await
+        .get_indian_tax_report(request())
+        .await
+        .expect("report builds");
+    assert!(!full.filtered);
+    assert_eq!(full.unfiltered_net_tax, None);
+
+    let mut by_account = request();
+    by_account.account_ids = vec!["us".to_string()];
+    let report = service()
+        .await
+        .get_indian_tax_report(by_account)
+        .await
+        .expect("report builds");
+    assert!(report.filtered);
+    assert_eq!(report.unfiltered_net_tax, Some(full.totals.net_tax));
+    assert!(!report.sales.is_empty());
+    assert!(report.sales.iter().all(|s| s.account_id == "us"));
+    assert!(report.income.iter().all(|i| i.account_id == "us"));
+    assert_eq!(report.accounts.len(), 1);
+    assert!(report.totals.net_tax < full.totals.net_tax);
+
+    let mut by_category = request();
+    by_category.categories = vec![IndianTaxCategory::ListedEquity];
+    let report = service()
+        .await
+        .get_indian_tax_report(by_category)
+        .await
+        .expect("report builds");
+    assert!(!report.sales.is_empty());
+    assert!(report
+        .sales
+        .iter()
+        .all(|s| s.category == IndianTaxCategory::ListedEquity));
+    // Interest has no asset, and the US dividend is not Indian listed equity.
+    assert!(report.income.is_empty());
+    assert_eq!(report.unfiltered_net_tax, Some(full.totals.net_tax));
 }
 
 #[tokio::test]
