@@ -162,15 +162,22 @@ export function PerformanceChart({
   // rebuilding these scanned every series once per plotted date.
   const { formattedData, axis, yAxis, zeroOffset } = useMemo(() => {
     const baseReturns = data[0]?.returns ?? [];
-    const plotted = compact ? thinPoints(baseReturns, COMPACT_MAX_POINTS) : baseReturns;
+    // Every series' dates, so a line that starts before the active one is drawn in full.
+    const chartDates =
+      data.length > 1
+        ? [...new Set(data.flatMap((series) => series.returns.map((point) => point.date)))].sort(
+            (a, b) => a.localeCompare(b),
+          )
+        : baseReturns.map((point) => point.date);
+    const plotted = compact ? thinPoints(chartDates, COMPACT_MAX_POINTS) : chartDates;
     const valuesBySeries = data.map(
       (series) =>
         [series.id, new Map(series.returns.map((point) => [point.date, point.value]))] as const,
     );
-    const rows = plotted.map((item) => {
-      const dataPoint: Record<string, number | string> = { date: item.date };
+    const rows = plotted.map((date) => {
+      const dataPoint: Record<string, number | string> = { date };
       for (const [id, values] of valuesBySeries) {
-        const value = values.get(item.date);
+        const value = values.get(date);
         if (value != null) dataPoint[id] = value;
       }
       return dataPoint;
@@ -188,11 +195,7 @@ export function PerformanceChart({
       ),
       zeroOffset: areaTop === areaBottom ? 0 : areaTop / (areaTop - areaBottom),
       // Phones plot to the card's edge, so a first or last label there would be cut.
-      axis: performanceAxis(
-        plotted.map((point) => point.date),
-        compact ? 4 : 6,
-        compact ? COMPACT_AXIS_EDGE_GAP : 0,
-      ),
+      axis: performanceAxis(plotted, compact ? 4 : 6, compact ? COMPACT_AXIS_EDGE_GAP : 0),
     };
   }, [compact, data]);
   const lastIndex = formattedData.length - 1;

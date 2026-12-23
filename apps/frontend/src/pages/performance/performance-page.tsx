@@ -1674,8 +1674,8 @@ export default function PerformancePage() {
     [activeChartAnchorId, chartColorMap, chartData, hiddenSeriesIds],
   );
 
-  // Comparing restarts every line where all series have data, so the active line's
-  // end can differ from its Return tile. Label it only when the two agree.
+  // Each line counts from its own first charted date, which can differ from the period
+  // its Return tile measures. Label the active line's end only when the two agree.
   const endLabelMatchesReturn = useMemo(() => {
     const returns = visibleChartData[0]?.returns;
     const lastValue = returns?.[returns.length - 1]?.value;
@@ -1685,7 +1685,7 @@ export default function PerformancePage() {
     );
   }, [selectedItemData?.selectedMetricValue, visibleChartData]);
 
-  // Values on the scrubbed date come from the drawn lines, so they count from the chart's start.
+  // Values on the scrubbed date come from the drawn lines, so each counts from its line's start.
   const scrubValues = useMemo(() => {
     if (!isMobile || !scrubDate) return null;
     const values = new Map<string, number>();

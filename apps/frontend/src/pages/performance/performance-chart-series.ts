@@ -45,79 +45,72 @@ function chartSeriesGroupForMetric(
   return null;
 }
 
-function comparableDateIntersection(series: ComparablePerformanceSeries[]): string[] {
-  if (!series.length) return [];
-
-  const [firstSeries, ...rest] = series.map((item) =>
-    [...item.series].sort((a, b) => a.date.localeCompare(b.date)),
-  );
-  if (!firstSeries.length) return [];
-
-  const commonDates = new Set(firstSeries.map((point) => point.date));
-  for (const returnSeries of rest) {
-    const dates = new Set(returnSeries.map((point) => point.date));
-    for (const date of commonDates) {
-      if (!dates.has(date)) commonDates.delete(date);
-    }
-  }
-
-  return [...commonDates].sort((a, b) => a.localeCompare(b));
+interface ChartablePoints {
+  item: ComparablePerformanceSeries;
+  points: ReturnData[];
 }
 
-function comparableDateIntersectionLength(series: ComparablePerformanceSeries[]): number {
-  return comparableDateIntersection(series).length;
+/** Finite points in date order, or null when fewer than two remain to draw a line. */
+function chartablePoints(item: ComparablePerformanceSeries): ChartablePoints | null {
+  const points = item.series
+    .map((point) => ({ date: point.date, value: Number(point.value) }))
+    .filter((point) => Number.isFinite(point.value))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  return points.length >= 2 ? { item, points } : null;
 }
 
+function spansOverlap(a: ReturnData[], b: ReturnData[]): boolean {
+  return a[0].date <= b[b.length - 1].date && b[0].date <= a[a.length - 1].date;
+}
+
+/**
+ * The anchor, then every other series whose dates overlap its span. Series that
+ * start later than others are kept: each line begins on its own first date.
+ */
 function selectComparableSeries(
   series: ComparablePerformanceSeries[],
   selectedItemId: string | null,
-): ComparablePerformanceSeries[] {
+): ChartablePoints[] {
   if (!series.length) return [];
 
-  const anchor = selectedItemId
+  const anchorItem = selectedItemId
     ? (series.find((item) => item.id === selectedItemId) ?? series[0])
     : series[0];
-  if (!anchor || anchor.series.length < 2) return [];
+  const anchor = anchorItem ? chartablePoints(anchorItem) : null;
+  if (!anchor) return [];
 
-  const candidates = series
-    .filter((item) => item.id !== anchor.id)
-    .sort(
-      (a, b) =>
-        comparableDateIntersectionLength([anchor, b]) -
-        comparableDateIntersectionLength([anchor, a]),
+  const others = series
+    .filter((item) => item.id !== anchor.item.id)
+    .map(chartablePoints)
+    .filter(
+      (entry): entry is ChartablePoints =>
+        entry !== null && spansOverlap(anchor.points, entry.points),
     );
 
-  const selected = [anchor];
-  let commonDates = comparableDateIntersection(selected);
-
-  for (const candidate of candidates) {
-    const next = [...selected, candidate];
-    const nextCommonDates = comparableDateIntersection(next);
-    if (nextCommonDates.length >= 2) {
-      selected.push(candidate);
-      commonDates = nextCommonDates;
-    }
-  }
-
-  return commonDates.length >= 2 ? selected : [];
+  return [anchor, ...others];
 }
 
-function rebaseSeriesToDates(series: ReturnData[], dates: string[]): ReturnData[] | null {
-  const valuesByDate = new Map(series.map((point) => [point.date, Number(point.value)]));
-  const baseValue = valuesByDate.get(dates[0]);
-  const base = baseValue == null ? null : ONE + baseValue;
-  if (base == null || !Number.isFinite(base) || base === 0) return null;
+/**
+ * Cumulative returns counted from the series' own first point, on every chart
+ * date from that point to its last. A date the series has no point for (a
+ * benchmark's weekend, say) repeats its previous value, so tooltips and the
+ * scrubbed values still list the line.
+ */
+function rebaseSeriesFromOwnStart(points: ReturnData[], dates: string[]): ReturnData[] | null {
+  const base = ONE + Number(points[0].value);
+  if (!Number.isFinite(base) || base === 0) return null;
 
-  const rebased = dates.map((date) => {
-    const value = valuesByDate.get(date);
-    if (value == null || !Number.isFinite(value)) return null;
-    return {
-      date,
-      value: (ONE + value) / base - ONE,
-    };
-  });
-
-  return rebased.every((point): point is ReturnData => point !== null) ? rebased : null;
+  const valuesByDate = new Map(points.map((point) => [point.date, Number(point.value)]));
+  const firstDate = points[0].date;
+  const lastDate = points[points.length - 1].date;
+  const rebased: ReturnData[] = [];
+  let current = Number(points[0].value);
+  for (const date of dates) {
+    if (date < firstDate || date > lastDate) continue;
+    current = valuesByDate.get(date) ?? current;
+    rebased.push({ date, value: (ONE + current) / base - ONE });
+  }
+  return rebased;
 }
 
 export function comparablePerformanceChartData(
@@ -151,11 +144,15 @@ export function comparablePerformanceChartData(
     .filter((entry) => entry.group === selectedGroup)
     .map(({ item }) => item);
   const selectedComparableSeries = selectComparableSeries(comparableSeries, selectedItemId);
-  const commonDates = comparableDateIntersection(selectedComparableSeries);
-  if (commonDates.length < 2) return [];
+  if (!selectedComparableSeries.length) return [];
 
-  return selectedComparableSeries.flatMap((item) => {
-    const returns = rebaseSeriesToDates(item.series, commonDates);
+  // The chart runs from the earliest line's first date; later lines join on their own.
+  const chartDates = [
+    ...new Set(selectedComparableSeries.flatMap(({ points }) => points.map((point) => point.date))),
+  ].sort((a, b) => a.localeCompare(b));
+
+  return selectedComparableSeries.flatMap(({ item, points }) => {
+    const returns = rebaseSeriesFromOwnStart(points, chartDates);
     if (!returns) return [];
     return {
       id: item.id,
