@@ -126,31 +126,86 @@ describe("comparablePerformanceChartData", () => {
     expect(data).toEqual([]);
   });
 
-  it("clips to shared dates and rebases cumulative returns before charting", () => {
+  it("starts the chart at the earliest series and rebases each line from its own start", () => {
     const data = comparablePerformanceChartData(
       [
-        result("portfolio", "timeWeighted", { twr: 0.03 }, [
+        result("coin", "timeWeighted", { twr: 0.03 }, [
           { date: "2026-01-02", value: 0.02 },
           { date: "2026-01-03", value: 0.03 },
         ]),
-        result("SPY", "symbolPriceBased", { valueReturn: 0.05 }, [
+        result("ubs", "timeWeighted", { twr: 0.05 }, [
           { date: "2026-01-01", value: 0.01 },
           { date: "2026-01-02", value: 0.04 },
           { date: "2026-01-03", value: 0.05 },
         ]),
       ],
       "twr",
-      "portfolio",
+      "coin",
     );
 
+    expect(data.map((item) => item.id)).toEqual(["coin", "ubs"]);
     expect(data.map((item) => item.returns.map((point) => point.date))).toEqual([
       ["2026-01-02", "2026-01-03"],
-      ["2026-01-02", "2026-01-03"],
+      ["2026-01-01", "2026-01-02", "2026-01-03"],
     ]);
     expect(data[0].returns[0].value).toBe(0);
     expect(data[0].returns[1].value).toBeCloseTo(1.03 / 1.02 - 1);
     expect(data[1].returns[0].value).toBe(0);
-    expect(data[1].returns[1].value).toBeCloseTo(1.05 / 1.04 - 1);
+    expect(data[1].returns[1].value).toBeCloseTo(1.04 / 1.01 - 1);
+    expect(data[1].returns[2].value).toBeCloseTo(1.05 / 1.01 - 1);
+  });
+
+  it("keeps the earlier series in full when it is the selected one", () => {
+    const data = comparablePerformanceChartData(
+      [
+        result("ubs", "timeWeighted", { twr: 0.05 }, [
+          { date: "2013-05-01", value: 0 },
+          { date: "2018-03-01", value: 0.5 },
+          { date: "2026-01-01", value: 2 },
+        ]),
+        result("coin", "timeWeighted", { twr: 0.4 }, [
+          { date: "2018-03-01", value: 0 },
+          { date: "2026-01-01", value: 0.4 },
+        ]),
+      ],
+      "twr",
+      "ubs",
+    );
+
+    expect(data[0].returns.map((point) => point.date)).toEqual([
+      "2013-05-01",
+      "2018-03-01",
+      "2026-01-01",
+    ]);
+    expect(data[0].returns[2].value).toBeCloseTo(2);
+    expect(data[1].returns.map((point) => point.date)).toEqual(["2018-03-01", "2026-01-01"]);
+    expect(data[1].returns[1].value).toBeCloseTo(0.4);
+  });
+
+  it("carries a benchmark's last value over dates it has no price for", () => {
+    const data = comparablePerformanceChartData(
+      [
+        result("portfolio", "timeWeighted", { twr: 0.03 }, [
+          { date: "2026-01-02", value: 0 },
+          { date: "2026-01-03", value: 0.01 },
+          { date: "2026-01-04", value: 0.02 },
+          { date: "2026-01-05", value: 0.03 },
+        ]),
+        result("SPY", "symbolPriceBased", { valueReturn: 0.05 }, [
+          { date: "2026-01-02", value: 0 },
+          { date: "2026-01-05", value: 0.05 },
+        ]),
+      ],
+      "twr",
+      "portfolio",
+    );
+
+    expect(data[1].returns.map((point) => [point.date, point.value])).toEqual([
+      ["2026-01-02", 0],
+      ["2026-01-03", 0],
+      ["2026-01-04", 0],
+      ["2026-01-05", expect.closeTo(0.05)],
+    ]);
   });
 
   it("drops sparse non-overlapping comparisons instead of blanking comparable series", () => {
