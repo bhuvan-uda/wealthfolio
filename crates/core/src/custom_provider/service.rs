@@ -20,6 +20,7 @@ const RESERVED_CODES: &[&str] = &[
     "us_treasury_calc",
     "boerse_frankfurt",
     "amfi",
+    "fred",
     "custom_scraper",
     "manual",
     "broker",

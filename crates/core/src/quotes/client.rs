@@ -254,7 +254,9 @@ impl MarketDataClient {
                 );
                 Ok(None)
             }
-            DATA_SOURCE_MANUAL | DATA_SOURCE_CALCULATED | DATA_SOURCE_BROKER => Ok(None),
+            DATA_SOURCE_MANUAL | DATA_SOURCE_CALCULATED | DATA_SOURCE_BROKER | DATA_SOURCE_FRED => {
+                Ok(None)
+            }
             _ => {
                 warn!("Unknown provider ID: {}", provider_id);
                 Ok(None)
@@ -335,6 +337,8 @@ impl MarketDataClient {
                 // Moscow Exchange shares, DRs and ETFs via the public ISS API (no API key)
                 Ok(Some(Arc::new(MoexProvider::new())))
             }
+            // Economic series for the performance page; prices no asset.
+            DATA_SOURCE_FRED => Ok(None),
             _ => {
                 warn!("Unknown provider ID: {}", provider_id);
                 Ok(None)

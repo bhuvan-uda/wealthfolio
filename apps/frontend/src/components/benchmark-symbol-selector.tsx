@@ -70,6 +70,18 @@ const BENCHMARKS = [
     ],
   },
   {
+    // Consumer price indices from FRED, read with the FRED key in Settings > Market Data.
+    groupKey: "benchmark_group_inflation",
+    items: [
+      {
+        symbol: "FRED:INDCPIALLMINMEI",
+        name: "India CPI",
+        descriptionKey: "benchmark_desc_india_cpi",
+      },
+      { symbol: "FRED:CPIAUCSL", name: "US CPI", descriptionKey: "benchmark_desc_us_cpi" },
+    ],
+  },
+  {
     groupKey: "benchmark_group_global_emerging",
     items: [
       {

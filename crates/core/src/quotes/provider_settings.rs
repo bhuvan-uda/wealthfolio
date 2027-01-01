@@ -128,6 +128,11 @@ impl ProviderCapabilities {
                     "No API key".to_string(),
                 ],
             }),
+            "FRED" => Some(Self {
+                instruments: "Inflation (CPI)".to_string(),
+                coverage: "India • US".to_string(),
+                features: vec!["Historical".to_string()],
+            }),
             "AMFI" => Some(Self {
                 instruments: "Mutual funds".to_string(),
                 coverage: "India".to_string(),
