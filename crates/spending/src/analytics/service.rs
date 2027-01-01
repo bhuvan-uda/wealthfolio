@@ -22,7 +22,7 @@ use crate::activity_allocations::{
 use crate::activity_assignments::ActivityTaxonomyAssignmentRepositoryTrait;
 use crate::activity_classification::{
     activity_abs_amount, classify_activity, classify_activity_for_aggregation, decimal_to_f64,
-    neutral_transfer_groups, SpendingClassification,
+    neutral_transfer_groups, posted_only, SpendingClassification,
 };
 use crate::activity_splits::ActivitySplitRepositoryTrait;
 use crate::budget::service::category_meta;
@@ -30,6 +30,7 @@ use crate::category_exclusions::{
     excluded_spending_native, split_spending_allocations, ExclusionIndex,
 };
 use crate::events::EventsService;
+use crate::payees::{ActivityPayees, PayeeRepositoryTrait};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
@@ -62,6 +63,7 @@ pub struct AnalyticsService {
     events_service: Arc<EventsService>,
     fx_service: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
     activity_events: Arc<dyn crate::activity_events::ActivityEventsRepositoryTrait>,
+    payees: Arc<dyn PayeeRepositoryTrait>,
 }
 
 impl AnalyticsService {
@@ -76,6 +78,7 @@ impl AnalyticsService {
         events_service: Arc<EventsService>,
         fx_service: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
         activity_events: Arc<dyn crate::activity_events::ActivityEventsRepositoryTrait>,
+        payees: Arc<dyn PayeeRepositoryTrait>,
     ) -> Self {
         Self {
             activity_repo,
@@ -87,6 +90,7 @@ impl AnalyticsService {
             events_service,
             fx_service,
             activity_events,
+            payees,
         }
     }
 
@@ -202,6 +206,7 @@ impl AnalyticsService {
         let activities = self
             .activity_repo
             .get_activities_by_account_ids(&all_spending_accounts)
+            .map(posted_only)
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let transfer_context_acts: Vec<&Activity> = activities.iter().collect();
         let transfer_groups = neutral_transfer_groups(
@@ -767,6 +772,7 @@ impl AnalyticsService {
         let activities = self
             .activity_repo
             .get_activities_by_account_ids(&target_accounts)
+            .map(posted_only)
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
 
         // Pre-load assignments per activity in scope (only for outflow + spending taxonomy).
@@ -1431,13 +1437,18 @@ impl AnalyticsService {
         tagged_activity_ids.dedup();
         let target_account_ids: HashSet<&str> =
             target_accounts.iter().map(String::as_str).collect();
-        let activities = self
+        let mut activities: Vec<Activity> = self
             .activity_repo
             .get_activities_by_ids(&tagged_activity_ids)
+            .map(posted_only)
             .map_err(|e| anyhow::anyhow!(e.to_string()))?
             .into_iter()
             .filter(|activity| target_account_ids.contains(activity.account_id.as_str()))
             .collect();
+        if let Some(filter) = req.payee_ids.as_deref().filter(|ids| !ids.is_empty()) {
+            let payees = ActivityPayees::load(self.payees.as_ref(), &tagged_activity_ids).await?;
+            activities.retain(|activity| payees.matches(&activity.id, filter));
+        }
         let mut by_event = group_activities_by_visible_event(
             activities,
             tag_map,
@@ -1836,6 +1847,7 @@ mod tests {
         crate::activity_assignments::ActivityTaxonomyAssignment,
     ) {
         let activity = Activity {
+            description: None,
             id: id.to_string(),
             account_id: "card-account".to_string(),
             asset_id: None,
@@ -2054,6 +2066,44 @@ mod tests {
             "USD",
             NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(),
         )
+    }
+
+    #[test]
+    fn spending_reports_only_count_posted_rows() {
+        let mut income = cash_leg("income", "DEPOSIT", 100, None);
+        income.needs_review = true;
+        let purchase = cash_leg("purchase", "WITHDRAWAL", 25, None);
+        let mut duplicate = cash_leg("duplicate", "WITHDRAWAL", 25, None);
+        duplicate.status = ActivityStatus::Void;
+        let mut cancelled = cash_leg("cancelled", "DEPOSIT", 100, None);
+        cancelled.status = ActivityStatus::Void;
+        let mut draft = cash_leg("draft", "TRANSFER_OUT", 50, Some("draft-group"));
+        draft.status = ActivityStatus::Draft;
+        let mut pending = cash_leg("pending", "DEPOSIT", 15, None);
+        pending.status = ActivityStatus::Pending;
+
+        let rows = posted_only(vec![income, purchase, duplicate, cancelled, draft, pending]);
+        let acts: Vec<&Activity> = rows.iter().collect();
+        let summary = summarize_cash(&acts, &acts, &ExclusionIndex::empty(), &PassthroughFx);
+        assert_eq!(summary.income, 100.0);
+        assert_eq!(summary.outflow, 25.0);
+        assert_eq!(summary.saved, 0.0);
+        assert_eq!(summary.net, 75.0);
+        assert_eq!(summary.count, 2);
+    }
+
+    #[test]
+    fn void_transfer_leg_does_not_change_the_posted_legs_bucket() {
+        let outgoing = cash_leg("out", "TRANSFER_OUT", 40, Some("group"));
+        let mut cancelled = cash_leg("cancelled", "TRANSFER_IN", 40, Some("group"));
+        cancelled.status = ActivityStatus::Void;
+
+        let rows = posted_only(vec![outgoing, cancelled]);
+        let acts: Vec<&Activity> = rows.iter().collect();
+        let summary = summarize_cash(&acts, &acts, &ExclusionIndex::empty(), &PassthroughFx);
+        assert_eq!(summary.saved, 40.0);
+        assert_eq!(summary.from_savings, 0.0);
+        assert_eq!(summary.count, 1);
     }
 
     /// Living off investments: more came back from savings than went in, and

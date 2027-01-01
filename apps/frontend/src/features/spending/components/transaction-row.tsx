@@ -16,16 +16,20 @@ import {
   useDateFormatting,
 } from "@wealthfolio/ui";
 
-import { getTransactionDisplay, type TransactionRowVM } from "../lib/transactions-helpers";
+import {
+  amountColorClass,
+  getTransactionDisplay,
+  hasPayee,
+  textsBesidePayee,
+  type TransactionRowVM,
+} from "../lib/transactions-helpers";
+import type { PayeeValue } from "../types/payee";
 import { CategoryIconTile } from "./category-chips";
+import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
-import {
-  NEEDS_REVIEW_ROW_CLASS,
-  NeedsReviewIcon,
-  NeedsReviewStripe,
-} from "@/components/needs-review";
+import { NEEDS_REVIEW_ROW_CLASS, NeedsReviewIcon } from "@/components/needs-review";
 
 interface TransactionRowProps {
   row: TransactionRowVM;
@@ -35,6 +39,8 @@ interface TransactionRowProps {
   appTimezone?: string;
   /** True when the loaded result set spans more than one account. */
   showAccount: boolean;
+  /** False leaves the bank's text out of rows that have a payee or a note. */
+  showBankDescription?: boolean;
   /** Adds the Balance cell: the list shows one account's running balance. */
   showBalance?: boolean;
   isSelected: boolean;
@@ -42,6 +48,8 @@ interface TransactionRowProps {
   onAssignCategory: (activityId: string, taxonomyId: string, categoryId: string) => void;
   onClearCategory: (activityId: string, taxonomyId: string) => void;
   onSetEvent: (activityId: string, eventId: string | null) => void;
+  onSetPayee: (activityIds: string[], payee: PayeeValue | null) => void;
+  onResumePayee: (activityIds: string[]) => void;
   onMarkReimbursement: (row: TransactionRowVM) => void;
   onEditSplits: (row: TransactionRowVM) => void;
   onEdit: (row: TransactionRowVM) => void;
@@ -51,6 +59,8 @@ interface TransactionRowProps {
   onUnlinkTransfer?: (row: TransactionRowVM) => void;
   /** Count a withdrawal as a loan payment, or stop counting it. */
   onLoanPayment?: (row: TransactionRowVM) => void;
+  /** Clear a row's needs-review flag without opening the form. */
+  onApprove?: (row: TransactionRowVM) => void;
   /**
    * Virtualizer wiring: it measures the rendered row through the ref and
    * identifies it by `data-index`. Both are unset when the list renders
@@ -70,12 +80,15 @@ function TransactionRowImpl({
   eventTypeColor,
   appTimezone,
   showAccount,
+  showBankDescription = true,
   showBalance = false,
   isSelected,
   onToggleSelect,
   onAssignCategory,
   onClearCategory,
   onSetEvent,
+  onSetPayee,
+  onResumePayee,
   onMarkReimbursement,
   onEditSplits,
   onEdit,
@@ -84,15 +97,16 @@ function TransactionRowImpl({
   onLinkTransfer,
   onUnlinkTransfer,
   onLoanPayment,
+  onApprove,
 }: TransactionRowProps) {
   const { formatTime } = useDateFormatting();
 
   const { t } = useTranslation();
   const a = row.activity;
-  const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
-    a,
-    account?.accountType,
-  );
+  const payee = hasPayee(a) ? a.payee : null;
+  const texts = textsBesidePayee(a, payee, showBankDescription);
+  const display = getTransactionDisplay(a, account?.accountType);
+  const { isIncome, isSaving, isNeutral, sign, safeAmount } = display;
   const accountName = account?.name ?? a.accountId;
   const rowAriaLabel = isSelected
     ? t("spending:transactions.deselect")
@@ -111,8 +125,7 @@ function TransactionRowImpl({
       className={cn("group/row cursor-pointer", row.needsReview && NEEDS_REVIEW_ROW_CLASS)}
       onClick={(e) => isRowBodyClick(e) && onEdit(row)}
     >
-      <TableCell className="relative w-10 px-3 py-2" data-row-click-ignore>
-        {row.needsReview && <NeedsReviewStripe />}
+      <TableCell className="w-10 px-3 py-2" data-row-click-ignore>
         <Checkbox
           checked={isSelected}
           onCheckedChange={() => onToggleSelect(a.id)}
@@ -131,10 +144,27 @@ function TransactionRowImpl({
       <TableCell className="max-w-0! px-3 py-2">
         <div className="flex items-center gap-2">
           {row.needsReview && <NeedsReviewIcon label={t("spending:transactions.review")} />}
-          {a.notes?.trim() ? (
-            <TruncatedText text={a.notes} className="text-sm" />
+          {hasPayee(a) && (
+            <ActivityPayeeButton
+              payee={payee}
+              suggestedName={a.suggestedPayeeName}
+              onSet={(next) => onSetPayee([a.id], next)}
+              onResume={a.payeeByHand ? () => onResumePayee([a.id]) : undefined}
+              className="-mx-1 max-w-[50%] shrink-0 px-1 text-sm font-medium"
+              avatarClassName="size-5"
+              emptyClassName={cn("mx-0", HOVER_SLOT)}
+            />
+          )}
+          {texts.description || texts.note ? (
+            <TruncatedText
+              text={texts.description ?? texts.note ?? ""}
+              className={cn("text-sm", payee && "text-muted-foreground")}
+            />
           ) : (
-            <span className="text-muted-foreground text-sm italic">—</span>
+            !payee && <span className="text-muted-foreground text-sm italic">—</span>
+          )}
+          {texts.description && texts.note && (
+            <TruncatedText text={texts.note} className="text-muted-foreground text-xs" />
           )}
           {showAccount && (
             <span className="text-muted-foreground max-w-[8rem] shrink-0 truncate text-xs">
@@ -248,17 +278,18 @@ function TransactionRowImpl({
       <TableCell
         className={cn(
           "w-28 whitespace-nowrap px-3 py-2 text-end text-sm font-medium tabular-nums",
-          isSaving
-            ? "text-[#6B8E54]"
-            : isOutflow
-              ? "text-destructive"
-              : isNeutral
-                ? "text-muted-foreground"
-                : "text-success",
+          amountColorClass(display),
         )}
       >
-        {sign}
-        <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+        {/* In a right-to-left page the sign stays in front of its amount. */}
+        <bdi>
+          {sign}
+          {safeAmount === null ? (
+            "—"
+          ) : (
+            <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+          )}
+        </bdi>
       </TableCell>
       {showBalance && (
         <TableCell className="text-muted-foreground hidden w-28 px-3 py-2 text-end text-sm whitespace-nowrap tabular-nums sm:table-cell">
@@ -279,6 +310,7 @@ function TransactionRowImpl({
           onLinkTransfer={onLinkTransfer}
           onUnlinkTransfer={onUnlinkTransfer}
           onLoanPayment={onLoanPayment}
+          onApprove={onApprove}
         />
       </TableCell>
     </TableRow>

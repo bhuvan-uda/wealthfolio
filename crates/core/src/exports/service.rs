@@ -31,7 +31,7 @@ use crate::portfolio::holdings::{HoldingListItem, HoldingsServiceTrait};
 use crate::portfolio::income::IncomeServiceTrait;
 use crate::portfolio::net_worth::{
     AssetCategory, NetWorthHistoryPoint, NetWorthService, NetWorthServiceTrait,
-    CREDIT_CARD_KEY_PREFIX,
+    BORROWING_KEY_PREFIX, CREDIT_CARD_KEY_PREFIX,
 };
 use crate::portfolio::snapshot::SnapshotServiceTrait;
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationServiceTrait};
@@ -136,6 +136,11 @@ pub struct ActivitySpendingColumns {
     pub event: Option<String>,
     /// The splits as `[{category, amount, note}]`, when the activity is split.
     pub splits: Option<Value>,
+    /// The name of the payee shown. None while Spending is off.
+    pub payee: Option<String>,
+    /// The name the activity's source gave its payee, which an import of the
+    /// export reads back. Also for activities outside Spending.
+    pub imported_payee: Option<String>,
 }
 
 /// Spending data lives in its own crate, which implements this for the export.

@@ -375,8 +375,8 @@ async fn mcp_pat_lifecycle() {
         .collect();
     assert_eq!(
         tools.len(),
-        46,
-        "read-only catalog must expose 46 tools (including Spending reads and proposals): {names:?}"
+        54,
+        "read-only catalog must expose 54 tools (including Spending reads and proposals): {names:?}"
     );
 
     // (h) tools/call succeeds and writes an audit row (awaited before the
@@ -570,8 +570,8 @@ async fn mcp_write_scoped_token_sees_write_tools() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         tools.len(),
-        83,
-        "full-scope token must see all 83 tools: {names:?}"
+        95,
+        "full-scope token must see all 95 tools: {names:?}"
     );
     for name in [
         "list_categorization_rules",
@@ -1985,7 +1985,8 @@ async fn mcp_finds_links_and_unlinks_transfers() {
             "activities",
             serde_json::json!({
                 "accountId": account["id"], "activityType": activity_type,
-                "activityDate": date, "currency": "EUR", "amount": amount
+                "activityDate": date, "currency": "EUR", "amount": amount,
+                "description": format!("{activity_type} {amount}")
             }),
         )
     };
@@ -2024,6 +2025,11 @@ async fn mcp_finds_links_and_unlinks_transfers() {
         .find(|transfer| transfer["activity"]["id"] == out_id)
         .unwrap_or_else(|| panic!("{found}"));
     assert_eq!(outgoing["activity"]["accountName"], "Chequing");
+    assert_eq!(outgoing["activity"]["description"], "TRANSFER_OUT 100");
+    assert_eq!(
+        outgoing["candidates"][0]["activity"]["description"],
+        "TRANSFER_IN 100"
+    );
     assert_eq!(outgoing["linkState"], "needs_counterpart", "{outgoing}");
     assert_eq!(
         outgoing["candidates"][0]["activity"]["id"], in_id,
@@ -6488,6 +6494,320 @@ async fn reviewed_external_transfer_edit_is_atomic_and_preserves_the_other_legs_
 }
 
 #[tokio::test]
+async fn retyping_a_linked_transfer_leg_unlinks_the_pair_in_the_same_write() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let (cash, _, _, _, _) = category_save_fixture(&server, &cookie).await;
+    let destination = create_eur_account(&server, &cookie, "Retype destination").await;
+    let outgoing = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":cash["id"],"activityType":"TRANSFER_OUT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let incoming = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":destination["id"],"activityType":"TRANSFER_IN","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let (pat, session) = activity_writer_session(&server, &cookie).await;
+    let link = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "link_transfer_activities",
+        serde_json::json!({"pairs":[{"activityAId":outgoing["id"],"activityBId":incoming["id"]}]}),
+    )
+    .await;
+    assert_eq!(link["errors"], serde_json::json!([]));
+    let profile = api_post(
+        &server,
+        &cookie,
+        "profiles/get_profile_state",
+        serde_json::json!({}),
+    )
+    .await;
+    let path = server
+        ._tmp
+        .path()
+        .join("profiles")
+        .join(profile["session"]["profileId"].as_str().unwrap())
+        .join("app.db");
+    let db = wealthfolio_storage_sqlite::db::DbAccess::plaintext(path.to_str().unwrap())
+        .connect_rusqlite()
+        .unwrap();
+    let stored = |row: &serde_json::Value| -> (String, Option<String>, serde_json::Value) {
+        db.query_row(
+            "SELECT activity_type, source_group_id, metadata FROM activities WHERE id=?1",
+            [row["id"].as_str().unwrap()],
+            |r| {
+                let metadata: Option<String> = r.get(2)?;
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    metadata
+                        .and_then(|m| serde_json::from_str(&m).ok())
+                        .unwrap_or(serde_json::Value::Null),
+                ))
+            },
+        )
+        .unwrap()
+    };
+
+    // Without the paired unlink the type change is refused and the pair stays.
+    let mut update = serde_json::json!({"id":outgoing["id"],"accountId":cash["id"],"activityType":"WITHDRAWAL","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50","metadata":"{\"flow\":{}}"});
+    let response = server
+        .client
+        .put(format!("{}/api/v1/activities", server.base))
+        .header(header::COOKIE, format!("wf_session={cookie}"))
+        .json(&update)
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    assert!(stored(&outgoing).1.is_some());
+    assert!(stored(&incoming).1.is_some());
+
+    // A type the save refuses leaves the pair linked: the unlink is part of it.
+    let refused = serde_json::json!({"id":outgoing["id"],"accountId":cash["id"],"activityType":"BUY","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50","unlinkTransferPairId":incoming["id"],"metadata":"{\"flow\":{}}"});
+    let response = server
+        .client
+        .put(format!("{}/api/v1/activities", server.base))
+        .header(header::COOKIE, format!("wf_session={cookie}"))
+        .json(&refused)
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    assert!(stored(&outgoing).1.is_some());
+    assert!(stored(&incoming).1.is_some());
+    assert_eq!(stored(&outgoing).0, "TRANSFER_OUT");
+
+    update["unlinkTransferPairId"] = incoming["id"].clone();
+    let review = api_post(
+        &server,
+        &cookie,
+        "activities/split-effects",
+        serde_json::json!([update.clone()]),
+    )
+    .await;
+    update["splitReview"] = review[0].clone();
+
+    // The editor saw another link group (the pair was linked again since):
+    // the save is refused in the writing transaction and the pair stays.
+    let opened_group = stored(&outgoing).1.unwrap();
+    update["unlinkTransferGroupId"] = serde_json::json!("an-earlier-group");
+    let response = server
+        .client
+        .put(format!("{}/api/v1/activities", server.base))
+        .header(header::COOKIE, format!("wf_session={cookie}"))
+        .json(&update)
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    assert!(stored(&outgoing).1.is_some());
+    assert_eq!(stored(&outgoing).0, "TRANSFER_OUT");
+
+    update["unlinkTransferGroupId"] = serde_json::json!(opened_group);
+    api_put(&server, &cookie, "activities", update).await;
+
+    let (edited_type, edited_group, edited_metadata) = stored(&outgoing);
+    assert_eq!(edited_type, "WITHDRAWAL");
+    assert!(edited_group.is_none());
+    // The retyped row is not a transfer, so the unlink leaves it unflagged.
+    assert_ne!(edited_metadata["flow"]["is_external"], true);
+    let (other_type, other_group, other_metadata) = stored(&incoming);
+    assert_eq!(other_type, "TRANSFER_IN");
+    assert!(other_group.is_none());
+    assert_eq!(other_metadata["flow"]["is_external"], true);
+}
+
+#[tokio::test]
+async fn retyping_a_linked_securities_leg_into_a_split_saves_with_both_legs_reviewed() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let from = create_eur_account(&server, &cookie, "Split source").await;
+    let to = create_eur_account(&server, &cookie, "Split destination").await;
+    let asset = serde_json::json!({"symbol":"ZZSPLITPAIR","kind":"SECURITY","instrumentType":"EQUITY","quoteMode":"MANUAL"});
+    api_post(&server,&cookie,"activities",serde_json::json!({"accountId":from["id"],"activityType":"BUY","activityDate":"2026-03-01T12:00:00Z","currency":"EUR","asset":asset,"quantity":"10","unitPrice":"5"})).await;
+    let outgoing = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":from["id"],"activityType":"TRANSFER_OUT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","asset":asset,"quantity":"2","unitPrice":"5"})).await;
+    let incoming = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":to["id"],"activityType":"TRANSFER_IN","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","asset":asset,"quantity":"2","unitPrice":"5"})).await;
+    let (pat, session) = activity_writer_session(&server, &cookie).await;
+    let link = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "link_transfer_activities",
+        serde_json::json!({"pairs":[{"activityAId":outgoing["id"],"activityBId":incoming["id"]}]}),
+    )
+    .await;
+    assert_eq!(link["errors"], serde_json::json!([]), "{link}");
+    let linked = stored_activities(&server, &cookie, &from).await;
+    let group = activity_by_id(&linked, &outgoing["id"])["sourceGroupId"].clone();
+    assert!(group.is_string(), "{linked:?}");
+
+    let mut update = serde_json::json!({"id":outgoing["id"],"accountId":from["id"],"activityType":"SPLIT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","asset":{"id":outgoing["assetId"]},"amount":"2","unlinkTransferPairId":incoming["id"],"unlinkTransferGroupId":group,"retype":true});
+    let review = api_post(
+        &server,
+        &cookie,
+        "activities/split-effects",
+        serde_json::json!([update.clone()]),
+    )
+    .await;
+    let reviewed: Vec<&str> = review[0]
+        .as_array()
+        .unwrap_or_else(|| panic!("{review}"))
+        .iter()
+        .map(|effect| effect["activityId"].as_str().unwrap())
+        .collect();
+    assert!(
+        reviewed.contains(&outgoing["id"].as_str().unwrap()),
+        "{review}"
+    );
+    assert!(
+        reviewed.contains(&incoming["id"].as_str().unwrap()),
+        "{review}"
+    );
+    update["splitReview"] = review[0].clone();
+    api_put(&server, &cookie, "activities", update).await;
+
+    let after_from = stored_activities(&server, &cookie, &from).await;
+    let edited = activity_by_id(&after_from, &outgoing["id"]);
+    assert_eq!(edited["activityType"], "SPLIT", "{edited}");
+    assert!(edited["sourceGroupId"].is_null(), "{edited}");
+    let after_to = stored_activities(&server, &cookie, &to).await;
+    let other = activity_by_id(&after_to, &incoming["id"]);
+    assert_eq!(other["activityType"], "TRANSFER_IN", "{other}");
+    assert!(other["sourceGroupId"].is_null(), "{other}");
+}
+
+#[tokio::test]
+async fn retyping_a_bond_buy_into_interest_keeps_the_stored_bond() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let account = create_eur_account(&server, &cookie, "Bond account").await;
+    // An equity with the same symbol: a symbol-only save would land on it.
+    let equity = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":account["id"],"activityType":"BUY","activityDate":"2026-03-01T12:00:00Z","currency":"EUR","asset":{"symbol":"ZZBONDSAME","kind":"SECURITY","instrumentType":"EQUITY","quoteMode":"MANUAL"},"quantity":"1","unitPrice":"5"})).await;
+    let bond = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":account["id"],"activityType":"BUY","activityDate":"2026-03-02T12:00:00Z","currency":"EUR","asset":{"symbol":"ZZBONDSAME","kind":"SECURITY","instrumentType":"BOND","quoteMode":"MANUAL"},"quantity":"2","unitPrice":"100"})).await;
+    assert_ne!(bond["assetId"], equity["assetId"], "{bond} {equity}");
+
+    // What the interest form sends for the kept symbol: the stored asset's id,
+    // kind and quote currency.
+    api_put(&server,&cookie,"activities",serde_json::json!({"id":bond["id"],"accountId":account["id"],"activityType":"INTEREST","activityDate":"2026-03-02T12:00:00Z","currency":"EUR","asset":{"id":bond["assetId"],"symbol":"ZZBONDSAME","instrumentType":"BOND","quoteCcy":"EUR"},"amount":"3","retype":true})).await;
+
+    let stored = stored_activities(&server, &cookie, &account).await;
+    let retyped = activity_by_id(&stored, &bond["id"]);
+    assert_eq!(retyped["activityType"], "INTEREST", "{retyped}");
+    assert_eq!(retyped["assetId"], bond["assetId"], "{retyped}");
+}
+
+#[tokio::test]
+async fn retyping_a_linked_manual_leg_replaces_its_legacy_type_override() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let (cash, _, _, _, _) = category_save_fixture(&server, &cookie).await;
+    let destination = create_eur_account(&server, &cookie, "Legacy override destination").await;
+    let outgoing = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":cash["id"],"activityType":"TRANSFER_OUT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let incoming = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":destination["id"],"activityType":"TRANSFER_IN","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let (pat, session) = activity_writer_session(&server, &cookie).await;
+    let link = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "link_transfer_activities",
+        serde_json::json!({"pairs":[{"activityAId":outgoing["id"],"activityBId":incoming["id"]}]}),
+    )
+    .await;
+    assert_eq!(link["errors"], serde_json::json!([]));
+    let profile = api_post(
+        &server,
+        &cookie,
+        "profiles/get_profile_state",
+        serde_json::json!({}),
+    )
+    .await;
+    let path = server
+        ._tmp
+        .path()
+        .join("profiles")
+        .join(profile["session"]["profileId"].as_str().unwrap())
+        .join("app.db");
+    let db = wealthfolio_storage_sqlite::db::DbAccess::plaintext(path.to_str().unwrap())
+        .connect_rusqlite()
+        .unwrap();
+    // A legacy manual row: stored as FEE, shown as TRANSFER_OUT through an override.
+    db.execute(
+        "UPDATE activities SET activity_type='FEE', activity_type_override='TRANSFER_OUT' WHERE id=?1",
+        [outgoing["id"].as_str().unwrap()],
+    )
+    .unwrap();
+
+    let mut update = serde_json::json!({"id":outgoing["id"],"accountId":cash["id"],"activityType":"FEE","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50","unlinkTransferPairId":incoming["id"],"metadata":"{\"flow\":{}}"});
+    let review = api_post(
+        &server,
+        &cookie,
+        "activities/split-effects",
+        serde_json::json!([update.clone()]),
+    )
+    .await;
+    update["splitReview"] = review[0].clone();
+    api_put(&server, &cookie, "activities", update).await;
+
+    let (raw, type_override, group): (String, Option<String>, Option<String>) = db
+        .query_row(
+            "SELECT activity_type, activity_type_override, source_group_id FROM activities WHERE id=?1",
+            [outgoing["id"].as_str().unwrap()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((raw.as_str(), type_override), ("FEE", None));
+    assert!(group.is_none());
+}
+
+#[tokio::test]
+async fn a_chosen_type_replaces_a_legacy_override_that_a_plain_edit_keeps() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let (cash, _, _, _, _) = category_save_fixture(&server, &cookie).await;
+    let profile = api_post(
+        &server,
+        &cookie,
+        "profiles/get_profile_state",
+        serde_json::json!({}),
+    )
+    .await;
+    let path = server
+        ._tmp
+        .path()
+        .join("profiles")
+        .join(profile["session"]["profileId"].as_str().unwrap())
+        .join("app.db");
+    let db = wealthfolio_storage_sqlite::db::DbAccess::plaintext(path.to_str().unwrap())
+        .connect_rusqlite()
+        .unwrap();
+
+    for (retype, expected_override, amount) in
+        [(false, Some("TRANSFER_OUT"), "2.50"), (true, None, "3.50")]
+    {
+        let row = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":cash["id"],"activityType":"FEE","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":amount})).await;
+        // A legacy manual row: stored as FEE, shown as TRANSFER_OUT through an override.
+        db.execute(
+            "UPDATE activities SET activity_type_override='TRANSFER_OUT' WHERE id=?1",
+            [row["id"].as_str().unwrap()],
+        )
+        .unwrap();
+        // Sending the stored type is a plain edit unless the user chose it.
+        api_put(
+            &server,
+            &cookie,
+            "activities",
+            serde_json::json!({"id":row["id"],"accountId":cash["id"],"activityType":"FEE","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":amount,"retype":retype}),
+        )
+        .await;
+        let stored: Option<String> = db
+            .query_row(
+                "SELECT activity_type_override FROM activities WHERE id=?1",
+                [row["id"].as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored.as_deref(), expected_override, "retype={retype}");
+    }
+}
+
+#[tokio::test]
 async fn transfer_edits_preserve_classification_and_unlink_only_counterpart_fields() {
     let server = spawn_server(true, false).await;
     let cookie = login(&server).await;
@@ -7092,4 +7412,356 @@ async fn internal_transfer_pair_reviews_match_commits_and_reject_stale_legs_atom
             assert_eq!(amount, "25");
         }
     }
+}
+
+/// Calls a prepare tool, then its commit with the reviewed change and its
+/// reviewId unchanged.
+async fn mcp_prepare_commit(
+    server: &TestServer,
+    pat: &str,
+    session: &str,
+    prepare: &str,
+    commit: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let prepared = mcp_call_tool(server, pat, session, prepare, arguments).await;
+    mcp_call_tool(
+        server,
+        pat,
+        session,
+        commit,
+        serde_json::json!({"change": prepared["change"], "reviewId": prepared["reviewId"]}),
+    )
+    .await
+}
+
+async fn mcp_payee(
+    server: &TestServer,
+    pat: &str,
+    session: &str,
+    query: &str,
+) -> Option<serde_json::Value> {
+    let listed = mcp_call_tool(
+        server,
+        pat,
+        session,
+        "list_payees",
+        serde_json::json!({"query": query}),
+    )
+    .await;
+    listed["payees"].as_array().unwrap().first().cloned()
+}
+
+#[tokio::test]
+async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    disable_market_data_providers(&server, &cookie).await;
+    api_put(
+        &server,
+        &cookie,
+        "settings",
+        serde_json::json!({"baseCurrency": "USD"}),
+    )
+    .await;
+    let base = "USD";
+    let account = api_post(
+        &server,
+        &cookie,
+        "accounts",
+        serde_json::json!({
+            "name": "Checking", "accountType": "CASH", "currency": base,
+            "isDefault": false, "isActive": true, "trackingMode": "TRANSACTIONS"
+        }),
+    )
+    .await;
+    api_put(
+        &server,
+        &cookie,
+        "spending/settings",
+        serde_json::json!({"enabled": true, "accountIds": [account["id"]]}),
+    )
+    .await;
+    let withdrawal = |date: chrono::NaiveDate, amount: &str, notes: &str| {
+        serde_json::json!({
+            "accountId": account["id"], "activityType": "WITHDRAWAL",
+            "activityDate": format!("{date}T12:00:00Z"), "currency": base,
+            "amount": amount, "notes": notes
+        })
+    };
+    let today = chrono::Utc::now().date_naive();
+    let mut gym = Vec::new();
+    for months_ago in (1..=4).rev() {
+        let date = today - chrono::Months::new(months_ago);
+        let row = api_post(
+            &server,
+            &cookie,
+            "activities",
+            withdrawal(date, "40", "GYM CLUB"),
+        )
+        .await;
+        gym.push(row["id"].clone());
+    }
+    let mut cafe = Vec::new();
+    for days_ago in [20, 21] {
+        let date = today - chrono::Days::new(days_ago);
+        let row = api_post(
+            &server,
+            &cookie,
+            "activities",
+            withdrawal(date, "4.50", "CAFE 1"),
+        )
+        .await;
+        cafe.push(row["id"].clone());
+    }
+    let (pat, session) = category_writer_session(&server, &cookie).await;
+    let (pat, session) = (pat.as_str(), session.as_str());
+
+    // Set payees by new names.
+    for (ids, name) in [(&gym, "Gym Club"), (&cafe, "Corner Cafe")] {
+        let committed = mcp_prepare_commit(
+            &server,
+            pat,
+            session,
+            "prepare_transaction_payees",
+            "commit_transaction_payees",
+            serde_json::json!({"activityIds": ids, "newPayeeName": name}),
+        )
+        .await;
+        assert_eq!(committed["updated"], ids.len());
+    }
+    let corner = mcp_payee(&server, pat, session, "corner").await.unwrap();
+    assert_eq!(corner["transactionCount"], 2);
+
+    // A change reviewed before the payee moved is refused, and creates nothing.
+    let stale = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_transaction_payees",
+        serde_json::json!({"activityIds": [cafe[0]], "newPayeeName": "Bakery"}),
+    )
+    .await;
+    // The same change under another name is refused, and creates nothing.
+    let mut renamed = stale["change"].clone();
+    renamed["newPayeeName"] = serde_json::json!("Bakeshop");
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_transaction_payees",
+        serde_json::json!({"change": renamed, "reviewId": stale["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "bakeshop").await.is_none());
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_transaction_payees",
+        "commit_transaction_payees",
+        serde_json::json!({"activityIds": [cafe[0]], "newPayeeName": "Cafe Two"}),
+    )
+    .await;
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_transaction_payees",
+        serde_json::json!({"change": stale["change"], "reviewId": stale["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("changed since review"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "bakery").await.is_none());
+
+    // Merge Cafe Two into Corner Cafe. The reviewed merge sent with another
+    // target, under that target's current name, is refused first.
+    let cafe_two = mcp_payee(&server, pat, session, "cafe two").await.unwrap();
+    let gym_club = mcp_payee(&server, pat, session, "gym").await.unwrap();
+    let merge = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        serde_json::json!({
+            "payeeId": cafe_two["id"], "action": "merge", "targetPayeeId": corner["id"]
+        }),
+    )
+    .await;
+    let mut swapped = merge["change"].clone();
+    swapped["targetPayeeId"] = gym_club["id"].clone();
+    swapped["expectedTargetName"] = gym_club["name"].clone();
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_payee_change",
+        serde_json::json!({"change": swapped, "reviewId": merge["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "cafe two").await.is_some());
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        "commit_payee_change",
+        serde_json::json!({
+            "payeeId": cafe_two["id"], "action": "merge", "targetPayeeId": corner["id"]
+        }),
+    )
+    .await;
+    assert!(mcp_payee(&server, pat, session, "cafe two").await.is_none());
+    let corner = mcp_payee(&server, pat, session, "corner").await.unwrap();
+    assert_eq!(corner["transactionCount"], 2);
+
+    // Confirm the gym proposal, then pause it.
+    let recurring = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "get_recurring_payments",
+        serde_json::json!({}),
+    )
+    .await;
+    let gym_club = mcp_payee(&server, pat, session, "gym").await.unwrap();
+    assert!(
+        recurring["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["payee"]["id"] == gym_club["id"]),
+        "{recurring}"
+    );
+    let confirmed = mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        "commit_recurring_payment_change",
+        serde_json::json!({"payeeId": gym_club["id"], "decision": "confirm"}),
+    )
+    .await;
+    assert_eq!(confirmed["status"], "active");
+    let subscription = confirmed["subscriptionId"].clone();
+    let pause = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        serde_json::json!({"subscriptionId": subscription, "status": "paused"}),
+    )
+    .await;
+    // The reviewed pause made a cancellation is refused.
+    let mut cancel = pause["change"].clone();
+    cancel["update"]["patch"]["status"] = serde_json::json!("cancelled");
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_recurring_payment_change",
+        serde_json::json!({"change": cancel, "reviewId": pause["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
+    // Cancelled meanwhile: the reviewed pause is refused.
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        "commit_recurring_payment_change",
+        serde_json::json!({"subscriptionId": subscription, "status": "cancelled"}),
+    )
+    .await;
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_recurring_payment_change",
+        serde_json::json!({"change": pause["change"], "reviewId": pause["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("changed since the review"), "{error}");
+    let paused = mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        "commit_recurring_payment_change",
+        serde_json::json!({"subscriptionId": subscription, "status": "paused"}),
+    )
+    .await;
+    assert_eq!(paused["status"], "paused");
+
+    // A rule can name a payee that doesn't exist yet; saving it creates it.
+    let draft = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "create_categorization_rule",
+        serde_json::json!({"pattern": "CAFE", "payeeName": "Neighbourhood Bakery"}),
+    )
+    .await;
+    assert_eq!(draft["newPayeeName"], "Neighbourhood Bakery");
+    let saved = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "commit_categorization_rule",
+        serde_json::json!({"rule": draft["rule"], "newPayeeName": draft["newPayeeName"]}),
+    )
+    .await;
+    let bakery = mcp_payee(&server, pat, session, "neighbourhood")
+        .await
+        .unwrap();
+    assert_eq!(saved["created"]["payeeId"], bakery["id"]);
+
+    // A rename reviewed before another rename is refused.
+    let stale = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        serde_json::json!({"payeeId": bakery["id"], "action": "rename", "name": "Bakery Two"}),
+    )
+    .await;
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        "commit_payee_change",
+        serde_json::json!({"payeeId": bakery["id"], "action": "rename", "name": "Bakery Three"}),
+    )
+    .await;
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_payee_change",
+        serde_json::json!({"change": stale["change"], "reviewId": stale["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("changed since review"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "bakery three")
+        .await
+        .is_some());
+
+    // The merchant total counts only that payee.
+    let insight = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "get_spending_insight",
+        serde_json::json!({
+            "startDate": (today - chrono::Months::new(6)).to_string(),
+            "endDate": today.to_string(),
+            "payeeIds": [corner["id"]]
+        }),
+    )
+    .await;
+    assert_eq!(insight["insight"]["headline"]["spent"].as_f64(), Some(9.0));
 }

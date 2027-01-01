@@ -62,6 +62,8 @@ const handlers = {
   onAssignCategory: vi.fn(),
   onClearCategory: vi.fn(),
   onSetEvent: vi.fn(),
+  onSetPayee: vi.fn(),
+  onResumePayee: vi.fn(),
   onMarkReimbursement: vi.fn(),
   onEditSplits: vi.fn(),
   onEdit: vi.fn(),
@@ -114,7 +116,7 @@ function renderCard(needsReview: boolean) {
 }
 
 /**
- * The amber stripe and tint are the visual cue, but they cannot be the only
+ * The amber tint is the visual cue, but it cannot be the only
  * one: colour reaches neither a screen reader nor a reader who cannot separate
  * amber from the row behind it. Both layouts have to say it in text as well.
  */
@@ -206,6 +208,20 @@ describe("running balance", () => {
 
     expect(screen.getByText(/Balance/)).toHaveTextContent("Balance $850.00");
   });
+
+  it("leaves the balance off a card when it is turned off", () => {
+    render(
+      <TransactionCard
+        row={toRowVM(activity(balanced), new Map())}
+        selectionMode={false}
+        {...shared}
+        showBalance={false}
+      />,
+      { wrapper: withProviders },
+    );
+
+    expect(screen.queryByText(/Balance/)).not.toBeInTheDocument();
+  });
 });
 
 describe("no notes", () => {
@@ -224,5 +240,62 @@ describe("no notes", () => {
     );
 
     expect(screen.getAllByText("—")).toHaveLength(2);
+  });
+});
+
+// A draft can arrive without its amount, which is not the same as a 0.
+describe("no amount", () => {
+  it.each([
+    [null, "—"],
+    ["0", "$0.00"],
+  ])("shows amount %j as %s on the card and the row", (amount, shown) => {
+    const row = toRowVM(
+      activity({ amount, netAmount: 0, status: "DRAFT" } as Partial<CashActivity>),
+      new Map(),
+    );
+    render(
+      <>
+        <TransactionCard row={row} selectionMode={false} {...shared} />
+        <Table>
+          <TableBody>
+            <TransactionRow row={row} {...shared} />
+          </TableBody>
+        </Table>
+      </>,
+      { wrapper: withProviders },
+    );
+
+    expect(screen.getAllByText(shown)).toHaveLength(2);
+  });
+});
+
+describe("statement text and note", () => {
+  function renderBoth(overrides: Partial<CashActivity>) {
+    const row = toRowVM(activity(overrides), new Map());
+    render(
+      <>
+        <TransactionCard row={row} selectionMode={false} {...shared} />
+        <Table>
+          <TableBody>
+            <TransactionRow row={row} {...shared} />
+          </TableBody>
+        </Table>
+      </>,
+      { wrapper: withProviders },
+    );
+  }
+
+  it("shows a note equal to the description once", () => {
+    renderBoth({ description: "CARD TESCO 3021", notes: "CARD TESCO 3021" });
+
+    // Once on the card, once in the table row.
+    expect(screen.getAllByText("CARD TESCO 3021")).toHaveLength(2);
+  });
+
+  it("shows a note the user changed under the description", () => {
+    renderBoth({ description: "CARD TESCO 3021", notes: "Weekly shop" });
+
+    expect(screen.getAllByText("CARD TESCO 3021")).toHaveLength(2);
+    expect(screen.getAllByText("Weekly shop")).toHaveLength(2);
   });
 });

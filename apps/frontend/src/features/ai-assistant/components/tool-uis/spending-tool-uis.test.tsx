@@ -182,6 +182,19 @@ describe("spending insight card", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens a huge change's full figure, inside its sentence", () => {
+    renderTool(SpendingInsightContentImpl as ComponentType<never>, {
+      ...insight,
+      insight: {
+        ...insight.insight,
+        headline: { ...insight.insight.headline, deltaVsPriorPct: 2196 },
+      },
+    });
+    const change = screen.getByRole("button", { name: "219,600%" });
+    expect(change).toHaveTextContent("219.6K%");
+    expect(change.parentElement).toHaveTextContent(/vs previous period$/);
+  });
+
   it("masks amounts when balances are hidden", () => {
     privacy.hidden = true;
     renderTool(SpendingInsightContentImpl as ComponentType<never>, insight);
@@ -335,6 +348,42 @@ describe("spending transactions card", () => {
     expect(rows[1]).toHaveTextContent("No payee");
     expect(rows[1]).toHaveTextContent("Uncategorized");
     expect(rows[2]).toHaveTextContent("+CA$30.00");
+  });
+  it("shows the statement text, and a changed note under it", () => {
+    renderTool(SpendingTransactionsContentImpl as ComponentType<never>, {
+      context,
+      totalCount: 2,
+      offset: 0,
+      limit: 2,
+      hasMore: false,
+      items: [
+        {
+          id: "a",
+          activityDate: "2026-10-24T16:00:00Z",
+          description: "CARD TESCO STORES 3021",
+          currency: "CAD",
+          netAmount: -12,
+          cashFlowBucket: "spending",
+          effectiveAllocations: [],
+        },
+        {
+          id: "b",
+          activityDate: "2026-10-22T16:00:00Z",
+          description: "CARD PRET 1001",
+          notes: "Team coffee",
+          currency: "CAD",
+          netAmount: -8,
+          cashFlowBucket: "spending",
+          effectiveAllocations: [],
+        },
+      ],
+    });
+
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("CARD TESCO STORES 3021");
+    expect(rows[0]).not.toHaveTextContent("No payee");
+    expect(rows[1]).toHaveTextContent("CARD PRET 1001");
+    expect(rows[1]).toHaveTextContent("Team coffee");
   });
 });
 

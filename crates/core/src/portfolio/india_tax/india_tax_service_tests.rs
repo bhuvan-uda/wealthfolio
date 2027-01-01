@@ -76,6 +76,7 @@ fn activity(
         currency: currency.into(),
         fx_rate: None,
         notes: None,
+        description: None,
         metadata: None,
         source_system: None,
         source_record_id: None,

@@ -28,6 +28,7 @@ import ActivityTable from "@/pages/activity/components/activity-table/activity-t
 import ActivityTableMobile from "@/pages/activity/components/activity-table/activity-table-mobile";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { useActivityActionDialogs } from "@/pages/activity/hooks/use-activity-action-dialogs";
+import { useActivityListDisplay } from "@/pages/activity/hooks/use-activity-list-display";
 import { isConversionActivity } from "@/pages/activity/utils/conversion-counterpart";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -224,7 +225,7 @@ function AssetHealthBanner({
               ? t("asset:profile.health.add_price_for_date", { date: dateLabel })
               : t("asset:profile.health.manual_prices_need_review"),
             description: dateLabel
-              ? t("asset:profile.health.carrying_forward_add_date")
+              ? t("asset:profile.health.no_usable_price_add")
               : t("asset:profile.health.review_missing_dates"),
           }
         : {
@@ -232,7 +233,7 @@ function AssetHealthBanner({
               ? t("asset:profile.health.price_missing_for_date", { date: dateLabel })
               : t("asset:profile.health.price_history_needs_review"),
             description: dateLabel
-              ? t("asset:profile.health.carrying_forward_refetch")
+              ? t("asset:profile.health.no_usable_price_refetch")
               : t("asset:profile.health.refetch_history"),
           }
       : context === "basis"
@@ -306,6 +307,7 @@ export const AssetProfilePage = () => {
   >("general");
   const { triggerHaptic } = useHapticFeedback();
   const isMobile = useIsMobileViewport();
+  const [activityListDisplay] = useActivityListDisplay();
   const {
     selectedActivity,
     formOpen: activityFormOpen,
@@ -632,6 +634,7 @@ export const AssetProfilePage = () => {
           label: account.name,
           currency: account.currency,
           accountType: account.accountType,
+          platformId: account.platformId,
           group: account.group,
           restrictionLevel: getActivityRestrictionLevel(account),
         })),
@@ -986,6 +989,7 @@ export const AssetProfilePage = () => {
       <ActivityTableMobile
         activities={assetActivities}
         isCompactView={true}
+        display={activityListDisplay}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
         onDuplicate={handleActivityDuplicate}
@@ -1535,7 +1539,7 @@ export const AssetProfilePage = () => {
                             },
                             {
                               icon: Icons.ImageUp,
-                              label: t("asset:logo.change"),
+                              label: t("common:image.change_logo"),
                               onClick: () => setLogoDialogOpen(true),
                             },
                           ],
@@ -1725,7 +1729,7 @@ export const AssetProfilePage = () => {
                   isMobile={false}
                 />
               </TabsContent>
-              <TabsContent value="history" className="pt-6">
+              <TabsContent value="history" className="space-y-4">
                 <AlternativeAssetContent
                   loanActions={altAssetActions.loanActions}
                   onEditDetails={altAssetActions.openEditDetails}

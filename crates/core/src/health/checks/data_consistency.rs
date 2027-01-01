@@ -60,9 +60,10 @@ pub enum ConsistencyIssueType {
 /// remediation action shown to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValuationIssueReason {
-    /// A held asset has no market quotes at all (unresolved symbol / provider gap).
+    /// A held asset has no usable market quote (unresolved or wrong symbol,
+    /// provider gap, or only zero closes).
     MissingMarketQuote,
-    /// A manual/custom asset has no manual valuation entered.
+    /// A manual/custom asset has no usable manual valuation entered.
     MissingManualValuation,
     /// A required FX rate is missing for the account/base currency conversion.
     MissingFxRate,
@@ -221,6 +222,7 @@ impl DataConsistencyCheck {
                     diagnostic_title,
                     diagnostic_explanation,
                     diagnostic_code,
+                    diagnostic_key,
                 ) = if is_activity {
                     let activity_date = issue
                         .activity_date
@@ -259,6 +261,7 @@ impl DataConsistencyCheck {
                         "Why these activities were skipped".to_string(),
                         "The account's existing portfolio history remains unchanged until these source activities are corrected.",
                         "INVALID_ACTIVITY_DATE",
+                        "invalid_activity_date",
                     )
                 } else if is_malformed_snapshot {
                     (
@@ -280,6 +283,7 @@ impl DataConsistencyCheck {
                         "Why this holdings entry was skipped".to_string(),
                         "This source holdings entry has a malformed stored date, so it cannot be included in holdings and valuation calculations.",
                         "INVALID_HOLDINGS_DATE",
+                        "invalid_holdings_date_malformed",
                     )
                 } else {
                     let parsed_snapshot_date = issue
@@ -313,6 +317,7 @@ impl DataConsistencyCheck {
                         "Why this holdings entry was skipped".to_string(),
                         "This source holdings entry is outside the supported portfolio-history range, so it is excluded from holdings and valuation calculations.",
                         "INVALID_HOLDINGS_DATE",
+                        "invalid_holdings_date_unsupported",
                     )
                 };
 
@@ -323,6 +328,7 @@ impl DataConsistencyCheck {
                 )
                 .domain(DiagnosticDomain::Ledger)
                 .level(DiagnosticLevel::Source)
+                .message_key(diagnostic_key)
                 .severity(Severity::Error)
                 .fingerprint(data_hash.clone())
                 .entity(
@@ -1051,7 +1057,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Price date needs review",
             plural_title: "price dates need review",
-            message: "Some trading days are missing exact market prices. Wealthfolio can carry forward the last available price, but syncing or adding the missing prices keeps daily values and returns accurate. If a date was a market holiday or the investment did not trade, dismiss this issue.",
+            message: "Some holdings had no price to use on days you held them. Prices of 0 don't count: the symbol may be wrong, or the price may be too small for the provider to report. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out. Check the symbol and refetch prices on the asset page. If that doesn't help, switch to manual pricing and add a price.",
         };
     }
 
@@ -1059,7 +1065,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Manual price date needs review",
             plural_title: "manual price dates need review",
-            message: "Some manual holdings are missing values on days they were held. Wealthfolio can carry forward the last value, but adding the missing dates keeps daily values and returns accurate. If a separate value is not needed for the date, dismiss this issue.",
+            message: "Some manual holdings had no price to use on days you held them. Prices of 0 don't count. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out. For each one, add a price above 0 for its first affected day or an earlier one.",
         };
     }
 
@@ -1262,29 +1268,33 @@ fn negative_balance_diagnostic(
     let cash = issue.cash_balance.unwrap_or_default();
     let holdings = issue.total_value_at_date.unwrap_or_default() - cash;
 
-    let (code, title, explanation) = if issue.issue_type
+    let (code, message_key, title, explanation) = if issue.issue_type
         == ConsistencyIssueType::NegativeCashBalance
     {
         (
             "CASH_ACCOUNT_WENT_NEGATIVE",
+            "cash_account_went_negative",
             "Balance went below zero",
             "This may be a normal overdraft. If not, add the missing deposit or transfer, dated on or before this day.",
         )
     } else if holdings >= Decimal::ZERO {
         (
             "CASH_WENT_NEGATIVE",
+            "cash_went_negative",
             "Cash went below zero",
             "A buy or withdrawal used more cash than the account held, so returns for this account can be wrong. Add the deposit or transfer in that paid for it, dated on or before this day.",
         )
     } else if cash >= Decimal::ZERO {
         (
             "HOLDINGS_WENT_NEGATIVE",
+            "holdings_went_negative",
             "Holdings went below zero",
             "A sell or transfer out has no matching buy, so the account holds a negative position. Add the missing buy or transfer in, dated on or before this day.",
         )
     } else {
         (
             "CASH_AND_HOLDINGS_WENT_NEGATIVE",
+            "cash_and_holdings_went_negative",
             "Cash and holdings went below zero",
             "Activities on this day used cash and shares the account didn't have. Add the missing deposits, buys or transfers, dated on or before this day.",
         )
@@ -1293,6 +1303,7 @@ fn negative_balance_diagnostic(
     let mut diagnostic = HealthDiagnostic::new(code, title, explanation)
         .domain(DiagnosticDomain::Ledger)
         .level(DiagnosticLevel::Source)
+        .message_key(message_key)
         .severity(severity)
         .entity(
             HealthEntityRef::new("account", issue.record_id.clone())
@@ -1372,6 +1383,7 @@ fn unknown_transfer_diagnostic(issue: &ConsistencyIssueInfo) -> HealthDiagnostic
     )
     .domain(DiagnosticDomain::Ledger)
     .level(DiagnosticLevel::Source)
+    .message_key("transfer_date_needs_review")
     .entity(
         HealthEntityRef::new("transferDate", issue.record_id.clone())
             .label(issue.description.clone())
@@ -1530,35 +1542,47 @@ fn valuation_diagnostic(
 ) -> Option<HealthDiagnostic> {
     let reason = issue.reason?;
 
-    let (title, explanation) = match reason {
+    let (message_key, title, explanation) = match reason {
         ValuationIssueReason::MissingMarketQuote => (
-            "No price found",
-            "Wealthfolio is missing the exact market price for this holding on the affected date. \
-             It can carry forward the last available price, but syncing or adding the exact price keeps daily returns accurate. \
-             If this was a market holiday or the investment did not trade, dismiss this issue.",
+            "valuation_missing_market_quote",
+            "No price to use",
+            "There's no price to use on or before the affected dates, and prices of 0 don't count. \
+             The symbol may be wrong, or the price may be too small for the provider to report. \
+             On those dates, this holding is valued at its cost if possible. \
+             It's left out if it's an option, or has no cost or no exchange rate for it. \
+             Check the symbol and refetch prices on the asset page. If that doesn't help, switch to manual pricing and add a price.",
         ),
         ValuationIssueReason::MissingManualValuation => (
-            "No value entered",
-            "This manual holding has no value entered for the affected date. Wealthfolio can carry forward the last value, but adding this date keeps daily returns accurate. If a separate value is not needed for this date, dismiss this issue.",
+            "valuation_missing_manual_valuation",
+            "No price to use",
+            "There's no price to use on or before the affected dates, and prices of 0 don't count. \
+             On those dates, this holding is valued at its cost if possible. \
+             It's left out if it's an option, or has no cost or no exchange rate for it. \
+             Add a price above 0 for the first affected date or an earlier one.",
         ),
         ValuationIssueReason::MissingFxRate => (
+            "valuation_missing_fx_rate",
             "No exchange rate",
             "An exchange rate is missing, so this holding cannot be converted to your base currency.",
         ),
         ValuationIssueReason::Unavailable => (
+            "unavailable_valuation",
             "Account value is missing",
             "This account could not be valued on the affected date. Wealthfolio hides returns for that period instead of showing a misleading number.",
         ),
         ValuationIssueReason::Unknown => (
+            "incomplete_valuation",
             "Holding value needs review",
             "At least one holding could not be valued on the affected date. Add the missing price or value to restore complete returns.",
         ),
         ValuationIssueReason::IncompleteBasisActivity => (
+            "incomplete_basis_activity",
             "Missing purchase price",
             "This transaction has no price, so Wealthfolio cannot calculate what you paid or your gain/loss. \
              Add the price you paid. If the shares were free, record them as a Transfer In.",
         ),
         ValuationIssueReason::IncompleteBasisSnapshot => (
+            "incomplete_basis_snapshot",
             "Missing cost basis",
             "This holding has no cost basis, so Wealthfolio cannot calculate gain/loss. \
              Add what you paid in the holdings entry.",
@@ -1581,7 +1605,8 @@ fn valuation_diagnostic(
 
     let mut diagnostic = HealthDiagnostic::new(reason.code(), title, explanation)
         .domain(domain)
-        .level(level);
+        .level(level)
+        .message_key(message_key);
 
     if let Some(asset_id) = issue.asset_id.as_ref() {
         let label = issue
@@ -1873,6 +1898,11 @@ mod tests {
         let diagnostics = issues[0].diagnostics.as_deref().expect("diagnostics");
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].code, "REJECTED_ACTIVITY");
+        assert_eq!(
+            diagnostics[0].message_key.as_deref(),
+            Some("issue:data_rejected_activity")
+        );
+        assert_eq!(diagnostics[0].params["count"], 1);
         assert_eq!(diagnostics[0].title, issues[0].title);
         assert_eq!(diagnostics[0].explanation, issues[0].message);
         let activity = diagnostics[0].evidence[0]
@@ -2006,6 +2036,12 @@ mod tests {
 
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].code.as_deref(), Some("INVALID_SNAPSHOT_DATE"));
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("invalid_holdings_date_unsupported")
+        );
         assert!(issues[0]
             .details
             .as_deref()
@@ -2057,6 +2093,12 @@ mod tests {
 
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].title, "A holdings entry has a malformed date");
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("invalid_holdings_date_malformed")
+        );
         let query = issues[0]
             .navigate_action
             .as_ref()
@@ -2112,6 +2154,12 @@ mod tests {
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].affected_count, 2);
         assert_eq!(issues[0].title, "2 activities have unsupported dates");
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("invalid_activity_date")
+        );
         assert!(issues[0]
             .message
             .contains("This account wasn't recalculated"));
@@ -2338,6 +2386,10 @@ mod tests {
         assert_eq!(diagnostics.len(), 1);
         let diagnostic = &diagnostics[0];
         assert_eq!(diagnostic.code, "CASH_WENT_NEGATIVE");
+        assert_eq!(
+            diagnostic.message_key.as_deref(),
+            Some("cash_went_negative")
+        );
         assert_eq!(diagnostic.date.as_deref(), Some("2025-01-10"));
         let evidence: Vec<(&str, &str)> = diagnostic
             .evidence
@@ -2419,6 +2471,18 @@ mod tests {
                 ("both", "CASH_AND_HOLDINGS_WENT_NEGATIVE"),
             ]
         );
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[1]
+                .message_key
+                .as_deref(),
+            Some("holdings_went_negative")
+        );
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[2]
+                .message_key
+                .as_deref(),
+            Some("cash_and_holdings_went_negative")
+        );
     }
 
     #[test]
@@ -2437,6 +2501,10 @@ mod tests {
         assert_eq!(issues[0].severity, Severity::Info);
         let diagnostic = &issues[0].diagnostics.as_ref().unwrap()[0];
         assert_eq!(diagnostic.code, "CASH_ACCOUNT_WENT_NEGATIVE");
+        assert_eq!(
+            diagnostic.message_key.as_deref(),
+            Some("cash_account_went_negative")
+        );
         assert_eq!(diagnostic.severity, Severity::Info);
         assert_eq!(
             primary_navigate(diagnostic)
@@ -2648,6 +2716,10 @@ mod tests {
         assert!(transfer_diagnostics
             .iter()
             .all(|diagnostic| diagnostic.code == "TRANSFER_DATE_NEEDS_REVIEW"));
+        assert!(transfer_diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.message_key.as_deref()
+                == Some("transfer_date_needs_review")));
         assert!(transfer_diagnostics.iter().all(|diagnostic| diagnostic
             .evidence
             .iter()
@@ -2673,6 +2745,52 @@ mod tests {
             .expect("basis issue");
         let diagnostic = &basis_issue.diagnostics.as_ref().expect("basis diagnostics")[0];
         assert_eq!(diagnostic.evidence[0].label, "Transaction");
+    }
+
+    #[test]
+    fn valuation_diagnostic_message_keys_distinguish_reasons() {
+        for (reason, key) in [
+            (
+                ValuationIssueReason::MissingMarketQuote,
+                "valuation_missing_market_quote",
+            ),
+            (
+                ValuationIssueReason::MissingManualValuation,
+                "valuation_missing_manual_valuation",
+            ),
+            (
+                ValuationIssueReason::MissingFxRate,
+                "valuation_missing_fx_rate",
+            ),
+            (ValuationIssueReason::Unavailable, "unavailable_valuation"),
+            (ValuationIssueReason::Unknown, "incomplete_valuation"),
+            (
+                ValuationIssueReason::IncompleteBasisActivity,
+                "incomplete_basis_activity",
+            ),
+            (
+                ValuationIssueReason::IncompleteBasisSnapshot,
+                "incomplete_basis_snapshot",
+            ),
+        ] {
+            let mut issue = engine_issue(ConsistencyIssueType::IncompleteValuationValue, "record");
+            issue.reason = Some(reason);
+            let diagnostic = valuation_diagnostic(&issue, Severity::Warning).expect("diagnostic");
+            assert_eq!(diagnostic.message_key.as_deref(), Some(key));
+        }
+    }
+
+    #[test]
+    fn fallback_diagnostic_reuses_missing_activity_currency_issue_copy() {
+        let issue = engine_issue(ConsistencyIssueType::MissingActivityCurrency, "record");
+        let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+        let issues = DataConsistencyCheck::new().analyze(&[issue], &ctx);
+        let diagnostic = &issues[0].diagnostics.as_ref().unwrap()[0];
+        assert_eq!(
+            diagnostic.message_key.as_deref(),
+            Some("issue:data_missing_activity_currency")
+        );
+        assert_eq!(diagnostic.params["count"], 1);
     }
 
     #[test]

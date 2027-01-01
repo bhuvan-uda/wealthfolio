@@ -76,8 +76,8 @@ impl PriceStalenessCheck {
 
         // Only check assets that use market pricing
         // Note: We check all market-priced holdings, not just those with market_value > 0,
-        // because assets with no quotes will have market_value = 0 (price * quantity = 0)
-        // and we want to detect those as "missing price" issues.
+        // because assets with no quotes have no market price (their value, if any, is their
+        // cost) and we want to detect those as "missing price" issues.
         let market_priced: Vec<_> = holdings.iter().filter(|h| h.uses_market_pricing).collect();
         let manual_without_value: Vec<_> = holdings
             .iter()
@@ -152,6 +152,7 @@ impl PriceStalenessCheck {
                         &manual_without_value,
                         latest_quote_times,
                         "MISSING_MANUAL_VALUATION",
+                        "price_missing_manual_valuation",
                         "Missing manual valuation",
                         "These are manual/custom holdings with no manual valuation entered, so \
                          their market value can't be determined until you add a price.",
@@ -263,9 +264,12 @@ impl PriceStalenessCheck {
                     &missing_assets,
                     latest_quote_times,
                     "MISSING_MARKET_QUOTE",
+                    "price_missing_market_quote",
                     "No market price",
-                    "These holdings have no market price on record, so their value can't be \
-                     computed. The symbol may be unresolved or the data provider has no data.",
+                    "These holdings have no market price on record. Until one is available a \
+                     holding is valued at its cost; an option contract, a holding without a \
+                     cost, or one whose cost has no exchange rate is left out. The symbol may be \
+                     unresolved or the data provider has no data.",
                 ));
             }
             if !stale_assets.is_empty() {
@@ -273,6 +277,7 @@ impl PriceStalenessCheck {
                     &stale_assets,
                     latest_quote_times,
                     "STALE_MARKET_QUOTE",
+                    "stale_market_quote_outdated",
                     "Outdated price",
                     "These prices are several days old, so portfolio value for the affected \
                      holdings may be inaccurate until they are refreshed.",
@@ -356,6 +361,7 @@ impl PriceStalenessCheck {
                         &warning_assets,
                         latest_quote_times,
                         "STALE_MARKET_QUOTE",
+                        "stale_market_quote_warning",
                         "Price update needed",
                         "These prices haven't been refreshed recently; portfolio value for the \
                          affected holdings may drift until they are synced.",
@@ -401,6 +407,8 @@ impl PriceStalenessCheck {
             ),
         )
         .domain(DiagnosticDomain::MarketData)
+        .message_key("stale_manual_valuation")
+        .param("days", STALENESS_THRESHOLD_DAYS)
         // The issue id comes from its diagnostics' fingerprints, which by
         // default cover only the assets; add the value dates.
         .fingerprint(data_hash.clone());
@@ -489,11 +497,13 @@ fn price_diagnostic(
     assets: &[&AssetHoldingInfo],
     latest_quote_times: &HashMap<String, DateTime<Utc>>,
     code: &str,
+    message_key: &str,
     title: &str,
     explanation: &str,
 ) -> HealthDiagnostic {
-    let mut diagnostic =
-        HealthDiagnostic::new(code, title, explanation).domain(DiagnosticDomain::MarketData);
+    let mut diagnostic = HealthDiagnostic::new(code, title, explanation)
+        .domain(DiagnosticDomain::MarketData)
+        .message_key(message_key);
     for asset in assets {
         let asset_route = format!(
             "/holdings/{}?tab=quotes&healthContext=price",
@@ -766,6 +776,12 @@ mod tests {
         let issues = check.analyze(&holdings, &quote_times, &ctx);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].severity, Severity::Warning);
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("stale_market_quote_warning")
+        );
     }
 
     #[test]
@@ -878,6 +894,12 @@ mod tests {
         let issues = check.analyze(&holdings, &quote_times, &ctx);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].severity, Severity::Error);
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("price_missing_market_quote")
+        );
         // Verify affected items are populated
         assert!(issues[0].affected_items.is_some());
     }
@@ -949,6 +971,12 @@ mod tests {
         assert_eq!(issues[0].title, "Missing manual valuation for HOUSE");
         assert!(issues[0].message.contains("manual valuation"));
         assert!(issues[0].fix_action.is_none());
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("price_missing_manual_valuation")
+        );
     }
 
     #[test]
@@ -977,6 +1005,12 @@ mod tests {
         let issues = check.analyze(&holdings, &quote_times, &ctx);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].severity, Severity::Error);
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("stale_market_quote_outdated")
+        );
     }
 
     fn stale_valuation(asset_id: &str, name: Option<&str>, days_stale: i64) -> StaleAssetInfo {
@@ -1017,6 +1051,12 @@ mod tests {
         assert_eq!(issue.code.as_deref(), Some("price_manual_valuation_stale"));
         assert_eq!(issue.params["name"], "Home");
         assert_eq!(issue.params["days"], STALENESS_THRESHOLD_DAYS);
+        let diagnostic = &issue.diagnostics.as_ref().unwrap()[0];
+        assert_eq!(
+            diagnostic.message_key.as_deref(),
+            Some("stale_manual_valuation")
+        );
+        assert_eq!(diagnostic.params["days"], STALENESS_THRESHOLD_DAYS);
         assert!(issue.fix_action.is_none());
         let navigate = primary_navigate(issue).expect("update value action");
         assert_eq!(navigate.route, "/holdings/house");

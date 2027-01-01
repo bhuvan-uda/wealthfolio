@@ -8,7 +8,7 @@ import {
 import { ReturnData } from "@/lib/types";
 import { useChartScrubHaptic } from "@/hooks/use-chart-scrub-haptic";
 import { cn } from "@/lib/utils";
-import { useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
+import { stripBidiControls, useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
 import { ChartConfig, ChartContainer, ChartTooltip } from "@wealthfolio/ui/components/ui/chart";
 import { useId, useMemo, useRef } from "react";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
@@ -27,6 +27,13 @@ import {
 // new chart's first render it does so with default axis settings, measuring one
 // tick label per data point in the DOM (~1 s for 1,300 points in Chromium).
 const noVerticalGridPoints = () => [];
+
+/** Room right of the plot for the end label: at least this, or the label's own width. */
+const END_LABEL_MIN_MARGIN = 64;
+const END_LABEL_CHAR_WIDTH = 8;
+/** Recharts' y-axis width; a longer label widens it instead of being cut or wrapped. */
+const Y_AXIS_MIN_WIDTH = 60;
+const Y_AXIS_CHAR_WIDTH = 6.6;
 
 /** Rows the tooltip lists before it folds the rest into "+N". */
 const TOOLTIP_MAX_ROWS = 6;
@@ -47,6 +54,8 @@ export interface PerformanceChartSeries {
   returns: ReturnData[];
   /** The series' colour on the page; it keeps its colour while others are hidden. */
   color?: string;
+  /** A symbol's line keeps its last value on days its market is closed. */
+  type?: "account" | "symbol";
 }
 
 interface PerformanceChartProps {
@@ -61,6 +70,56 @@ interface PerformanceChartProps {
    * values there instead of a tooltip that the finger would cover.
    */
   onScrub?: (date: string | null) => void;
+}
+
+/**
+ * One row per date any line has, each line's value on the dates it runs. Lines
+ * start where their own history does, so the axis spans every line's dates.
+ */
+export function chartRows(
+  data: PerformanceChartSeries[],
+  compact: boolean,
+): { plotted: string[]; rows: Record<string, number | string>[] } {
+  const allDates = [
+    ...new Set(data.flatMap((series) => series.returns.map((point) => point.date))),
+  ].sort((a, b) => a.localeCompare(b));
+  // A phone thins the dates but keeps each line's first and last, so every line
+  // still starts at its start and ends on its period's value.
+  const lineEnds = new Set(
+    data.flatMap((series) => [series.returns[0]?.date, series.returns.at(-1)?.date]),
+  );
+  const plotted = compact
+    ? [
+        ...new Set([
+          ...thinPoints(allDates, COMPACT_MAX_POINTS),
+          ...allDates.filter((date) => lineEnds.has(date)),
+        ]),
+      ].sort((a, b) => a.localeCompare(b))
+    : allDates;
+  const rows: Record<string, number | string>[] = plotted.map((date) => ({ date }));
+  for (const series of data) {
+    const points = series.returns;
+    const first = points[0]?.date;
+    const last = points.at(-1)?.date;
+    if (!first || !last) continue;
+    // While a benchmark's line runs, a closed market day carries its last value,
+    // so the tooltip still lists it. An account's missing day stays empty.
+    const carries = series.type === "symbol";
+    let next = 0;
+    let value: number | undefined;
+    for (const row of rows) {
+      const date = String(row.date);
+      if (date < first || date > last) continue;
+      let exact = false;
+      while (next < points.length && points[next].date <= date) {
+        value = Number(points[next].value);
+        exact = points[next].date === date;
+        next += 1;
+      }
+      if (value != null && (exact || carries)) row[series.id] = value;
+    }
+  }
+  return { plotted, rows };
 }
 
 function seriesColor(series: PerformanceChartSeries, index: number): string {
@@ -160,28 +219,9 @@ export function PerformanceChart({
 
   // Built once per data change: a finger drag re-renders the page on every move, and
   // rebuilding these scanned every series once per plotted date.
-  const { formattedData, axis, yAxis, zeroOffset } = useMemo(() => {
+  const { formattedData, axis, yAxis, zeroOffset, activeLastIndex } = useMemo(() => {
     const baseReturns = data[0]?.returns ?? [];
-    // Every series' dates, so a line that starts before the active one is drawn in full.
-    const chartDates =
-      data.length > 1
-        ? [...new Set(data.flatMap((series) => series.returns.map((point) => point.date)))].sort(
-            (a, b) => a.localeCompare(b),
-          )
-        : baseReturns.map((point) => point.date);
-    const plotted = compact ? thinPoints(chartDates, COMPACT_MAX_POINTS) : chartDates;
-    const valuesBySeries = data.map(
-      (series) =>
-        [series.id, new Map(series.returns.map((point) => [point.date, point.value]))] as const,
-    );
-    const rows = plotted.map((date) => {
-      const dataPoint: Record<string, number | string> = { date };
-      for (const [id, values] of valuesBySeries) {
-        const value = values.get(date);
-        if (value != null) dataPoint[id] = value;
-      }
-      return dataPoint;
-    });
+    const { plotted, rows } = chartRows(data, compact);
     // The active fill fades toward the 0% line from both sides; the gradient spans
     // the area's own box, which runs from its lowest value (or 0) to its highest.
     const { min: areaBottom, max: areaTop } = valueRange(
@@ -196,11 +236,28 @@ export function PerformanceChart({
       zeroOffset: areaTop === areaBottom ? 0 : areaTop / (areaTop - areaBottom),
       // Phones plot to the card's edge, so a first or last label there would be cut.
       axis: performanceAxis(plotted, compact ? 4 : 6, compact ? COMPACT_AXIS_EDGE_GAP : 0),
+      activeLastIndex: plotted.lastIndexOf(baseReturns.at(-1)?.date ?? ""),
     };
   }, [compact, data]);
-  const lastIndex = formattedData.length - 1;
   const formatSigned = (value: number) =>
     numberFormatting.formatPercent(value, { signDisplay: "exceptZero" });
+
+  const formatTick = (value: number) =>
+    // Recharts breaks a label at its spaces, putting the sign of "10 Mio. %" on a second line.
+    numberFormatting.formatPercent(value, { digits: yAxis.digits }).replace(/\s/g, "\u00a0");
+  const yAxisWidth = Math.max(
+    Y_AXIS_MIN_WIDTH,
+    ...yAxis.ticks.map(
+      (tick) => 14 + stripBidiControls(formatTick(tick)).length * Y_AXIS_CHAR_WIDTH,
+    ),
+  );
+  const endValue = data[0]?.returns.at(-1)?.value;
+  const endLabelMargin = Math.max(
+    END_LABEL_MIN_MARGIN,
+    endValue == null
+      ? 0
+      : 12 + stripBidiControls(formatSigned(Number(endValue))).length * END_LABEL_CHAR_WIDTH,
+  );
 
   const chartConfig = data.reduce((config, series, index) => {
     config[series.id] = {
@@ -245,7 +302,7 @@ export function PerformanceChart({
     index?: number;
     value?: unknown;
   }) => {
-    if (index !== lastIndex || value == null) return <g />;
+    if (index !== activeLastIndex || value == null) return <g />;
     return (
       <text
         x={Number(x) + 8}
@@ -266,6 +323,12 @@ export function PerformanceChart({
         compact
           ? () => {
               usesTouchRef.current = true;
+            }
+          : undefined
+      }
+      onTouchMove={
+        compact
+          ? () => {
               fingerDownRef.current = true;
             }
           : undefined
@@ -273,18 +336,14 @@ export function PerformanceChart({
       onTouchEnd={compact ? endScrub : undefined}
       onTouchCancel={compact ? endScrub : undefined}
     >
-      <ChartContainer
-        config={chartConfig}
-        className="h-full w-full"
-        data-no-swipe-drag={compact || undefined}
-      >
+      <ChartContainer config={chartConfig} className="h-full w-full">
         <ResponsiveContainer width="100%" height="100%" aspect={undefined}>
           <ComposedChart
             data={formattedData}
             margin={
               compact
                 ? { top: 14, right: 4, left: 4, bottom: 4 }
-                : { top: 8, right: showEndLabel ? 64 : 16, left: 8, bottom: 4 }
+                : { top: 8, right: showEndLabel ? endLabelMargin : 16, left: 8, bottom: 4 }
             }
             onMouseMove={compact ? handleMouseMove : undefined}
             onMouseLeave={compact ? endScrub : undefined}
@@ -321,9 +380,8 @@ export function PerformanceChart({
             {/* Phones label the gridlines inside the chart, so the lines get the full width
                 and a narrow axis can't clip a minus sign. */}
             <YAxis
-              tickFormatter={(value: number) =>
-                numberFormatting.formatPercent(value, { digits: yAxis.digits })
-              }
+              tickFormatter={formatTick}
+              width={compact ? undefined : yAxisWidth}
               tickLine={false}
               axisLine={false}
               ticks={yAxis.ticks}
@@ -378,9 +436,10 @@ export function PerformanceChart({
             {data.slice(1).map((series, offset) => (
               <Line
                 key={series.id}
-                type="monotone"
+                type="linear"
                 dataKey={series.id}
                 stroke={seriesColor(series, offset + 1)}
+                strokeLinejoin="round"
                 strokeOpacity={0.75}
                 strokeWidth={1.5}
                 dot={false}
@@ -394,10 +453,11 @@ export function PerformanceChart({
             {data[0] && (
               <Area
                 key={data[0].id}
-                type="monotone"
+                type="linear"
                 dataKey={data[0].id}
                 stroke={activeColor}
                 strokeWidth={2.25}
+                strokeLinejoin="round"
                 fill={`url(#${fillId})`}
                 fillOpacity={1}
                 dot={false}
