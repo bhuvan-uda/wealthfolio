@@ -4,6 +4,7 @@ import { TickerAvatar } from "@/components/ticker-avatar";
 import {
   calculateActivityValue,
   formatSplitRatio,
+  activityValueSign,
   isAssetBackedIncomeActivity,
   isAssetBackedIncomeSubtype,
   isCashActivity,
@@ -14,6 +15,7 @@ import {
   isSecuritiesTransfer,
   isSplitActivity,
   localizeActivitySubtypeName,
+  activityTexts,
 } from "@/lib/activity-utils";
 import { ActivityType, getExchangeDisplayName } from "@/lib/constants";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
@@ -83,11 +85,7 @@ import { groupActivitiesByDay } from "./activity-day-groups";
 import { ActivityDayHeaderRow } from "./activity-day-header";
 import { useReviewExplanation } from "../activity-data-grid/status-indicator";
 import { getProviderMappingReasons } from "../activity-data-grid/types";
-import {
-  NEEDS_REVIEW_ROW_CLASS,
-  NeedsReviewIcon,
-  NeedsReviewStripe,
-} from "@/components/needs-review";
+import { NEEDS_REVIEW_ROW_CLASS, NeedsReviewIcon } from "@/components/needs-review";
 
 /**
  * Starting heights for virtualized rows. Rows report their real height once
@@ -135,8 +133,12 @@ interface ActivityTableProps {
   handleDelete: (activity: ActivityDetails) => void;
   onLinkTransfer?: (activity: ActivityDetails) => void;
   onUnlinkTransfer?: (activity: ActivityDetails) => void;
+  /** Each account's type by id, for the row menu's card actions. */
+  accountTypeById?: ReadonlyMap<string, string>;
   filtersActive?: boolean;
   onAdd?: () => void;
+  /** Show an "Import from file" button next to the add button when there are no activities. */
+  onImport?: () => void;
   /** Show a "Connect Account" button next to the add button when there are no activities. */
   showConnectAccountLink?: boolean;
   onClearFilters?: () => void;
@@ -157,8 +159,10 @@ export const ActivityTable = ({
   handleDelete,
   onLinkTransfer,
   onUnlinkTransfer,
+  accountTypeById,
   filtersActive = false,
   onAdd,
+  onImport,
   showConnectAccountLink = false,
   onClearFilters,
   onLoadMore,
@@ -248,9 +252,10 @@ export const ActivityTable = ({
           const isOptionActivity = instrumentType === "OPTION";
           const parsedOption = isOptionActivity ? parseOccSymbol(symbol) : null;
 
-          // For cash activities, surface the payee/merchant from notes when available
-          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash").
-          const cashPayee = isCash ? (row.original.comment ?? "").trim() : "";
+          // For cash activities, surface the statement's text when available
+          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash"), else the note.
+          const texts = activityTexts(row.original.description, row.original.comment);
+          const cashPayee = isCash ? (texts.description ?? texts.note ?? "") : "";
           const displaySymbol = isCash
             ? cashPayee || t("activity:table.cash")
             : parsedOption
@@ -326,7 +331,7 @@ export const ActivityTable = ({
                 reasons={getProviderMappingReasons(row.original)}
                 explanation={reviewExplanation}
               />
-              {body}
+              <div className="min-w-0">{body}</div>
             </div>
           );
         },
@@ -650,9 +655,23 @@ export const ActivityTable = ({
           }
 
           const displayValue = calculateActivityValue(activity);
+          const sign = activityValueSign(activityType, accountTypeById?.get(activity.accountId));
           return (
-            <div className="pe-4 text-end font-medium whitespace-nowrap tabular-nums">
-              <AmountDisplay value={displayValue} currency={currency} isHidden={isBalanceHidden} />
+            <div
+              className={cn(
+                "pe-4 text-end font-medium whitespace-nowrap tabular-nums",
+                sign === "+" && "text-success",
+              )}
+            >
+              {/* In a right-to-left page the sign stays in front of its amount. */}
+              <bdi>
+                {displayValue > 0 && sign}
+                <AmountDisplay
+                  value={displayValue}
+                  currency={currency}
+                  isHidden={isBalanceHidden}
+                />
+              </bdi>
             </div>
           );
         },
@@ -771,7 +790,7 @@ export const ActivityTable = ({
                     />
                   }
                 >
-                  <Icons.ChevronDown className="h-4 w-4" />
+                  <Icons.Settings2 className="h-4 w-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {hideableColumns.map((column) => {
@@ -801,6 +820,7 @@ export const ActivityTable = ({
               onDuplicate={handleDuplicate}
               onLinkTransfer={onLinkTransfer}
               onUnlinkTransfer={onUnlinkTransfer}
+              accountType={accountTypeById?.get(row.original.accountId)}
               hoverReveal
             />
           );
@@ -818,6 +838,7 @@ export const ActivityTable = ({
       handleDuplicate,
       onLinkTransfer,
       onUnlinkTransfer,
+      accountTypeById,
       amountFormatting,
       showsCashBalance,
       symbolExchangeCountMap,
@@ -924,7 +945,7 @@ export const ActivityTable = ({
 
   if (!hasRows && !isLoading) {
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col py-16">
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -948,8 +969,14 @@ export const ActivityTable = ({
               <div className="flex flex-col items-center gap-3 sm:flex-row">
                 <Button onClick={onAdd}>
                   <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                  {t("activity:add_activity")}
+                  {t("activity:add_transaction")}
                 </Button>
+                {onImport && (
+                  <Button variant="outline" onClick={onImport}>
+                    <Icons.Import className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("activity:page.import_from_csv")}
+                  </Button>
+                )}
                 {showConnectAccountLink && (
                   <Link
                     to={connectPagePath("activities_empty")}
@@ -1071,13 +1098,12 @@ export const ActivityTable = ({
                     )}
                     onClick={(e) => isRowBodyClick(e) && handleEdit(row.original)}
                   >
-                    {row.getVisibleCells().map((cell, cellIndex) => (
+                    {row.getVisibleCells().map((cell) => (
                       <TableCell
                         key={cell.id}
-                        className={cn("px-3 py-2", cellIndex === 0 && "relative")}
+                        className="px-3 py-2"
                         data-row-click-ignore={cell.column.id === "actions" || undefined}
                       >
-                        {cellIndex === 0 && row.original.needsReview && <NeedsReviewStripe />}
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </TableCell>
                     ))}

@@ -12,6 +12,7 @@ import type {
   PerformanceSummaryScope,
   PerformanceResult,
   PortfolioAllocations,
+  RealizedSales,
   SimplePerformanceResult,
   HoldingsSnapshotInput,
   ImportHoldingsCsvResult,
@@ -52,14 +53,17 @@ export const getHistoricalValuations = async (
   filter?: AccountScope,
   startDate?: string,
   endDate?: string,
+  options: { includeLiabilities?: boolean } = {},
 ): Promise<AccountValuation[]> => {
   const params: {
     filter?: AccountScope;
     startDate?: string;
     endDate?: string;
+    includeLiabilities?: boolean;
   } = { filter: filter ?? { type: "all" } };
   if (startDate) params.startDate = startDate;
   if (endDate) params.endDate = endDate;
+  if (options.includeLiabilities) params.includeLiabilities = true;
 
   return invoke<AccountValuation[]>(
     "get_historical_valuations",
@@ -69,6 +73,14 @@ export const getHistoricalValuations = async (
 
 export const getLatestValuations = async (accountIds: string[]): Promise<AccountValuation[]> => {
   return invoke<AccountValuation[]>("get_latest_valuations", { accountIds });
+};
+
+/** The accounts' latest daily balances, credit cards' included. A balance owed is negative. */
+export const getAccountBalances = async (accountIds: string[]): Promise<AccountValuation[]> => {
+  return invoke<AccountValuation[]>("get_latest_valuations", {
+    accountIds,
+    includeLiabilities: true,
+  });
 };
 
 export const getCurrentValuation = async ({
@@ -91,6 +103,7 @@ export const calculatePerformanceHistory = async (
   endDate: string | undefined,
   trackingMode?: "HOLDINGS" | "TRANSACTIONS",
   filter?: AccountScope,
+  reportingCurrency?: "account",
   /** Symbols only: measure the prices converted into this currency. */
   currency?: string,
 ): Promise<PerformanceResult> => {
@@ -99,6 +112,7 @@ export const calculatePerformanceHistory = async (
   if (endDate) args.endDate = endDate;
   if (trackingMode) args.trackingMode = trackingMode;
   if (filter) args.filter = filter;
+  if (reportingCurrency) args.reportingCurrency = reportingCurrency;
   if (currency) args.currency = currency;
   const response = await invoke<PerformanceResult>("calculate_performance_history", args);
 
@@ -112,6 +126,7 @@ export const calculatePerformanceHistory = async (
 };
 
 interface CalculatePerformanceSummaryArgs {
+  reportingCurrency?: "account";
   itemType: "account" | "symbol";
   itemId: string;
   startDate?: string | null;
@@ -129,6 +144,7 @@ export const calculatePerformanceSummary = async ({
   trackingMode,
   filter,
   profile,
+  reportingCurrency,
 }: CalculatePerformanceSummaryArgs): Promise<PerformanceResult> => {
   const args: Record<string, unknown> = {
     itemType,
@@ -146,6 +162,7 @@ export const calculatePerformanceSummary = async ({
   if (filter) {
     args.filter = filter;
   }
+  if (reportingCurrency) args.reportingCurrency = reportingCurrency;
   if (profile) {
     args.profile = profile;
   }
@@ -161,9 +178,13 @@ export const calculatePerformanceSummary = async ({
   return response;
 };
 
-export const performanceSummaryScopeKey = (accountIds: string[]): string => {
+export const performanceSummaryScopeKey = (
+  accountIds: string[],
+  reportingCurrency?: PerformanceSummaryScope["reportingCurrency"],
+): string => {
   const sortedAccountIds = [...new Set(accountIds)].sort();
-  return `accounts:${sortedAccountIds.join(",")}`;
+  const key = `accounts:${sortedAccountIds.join(",")}`;
+  return reportingCurrency === "account" ? `${key}|account` : key;
 };
 
 export const calculatePerformanceSummaries = async (
@@ -181,6 +202,15 @@ export const calculatePerformanceSummaries = async (
     args.profile = profile;
   }
   return invoke<PerformanceSummaryMap>("get_performance_summaries", args);
+};
+
+/** The sales in a scope after `startDate` up to and including `endDate`. */
+export const getRealizedSales = async (
+  filter: AccountScope,
+  startDate?: string | null,
+  endDate?: string | null,
+): Promise<RealizedSales> => {
+  return invoke<RealizedSales>("get_realized_sales", { filter, startDate, endDate });
 };
 
 export const calculateAccountsSimplePerformance = async (

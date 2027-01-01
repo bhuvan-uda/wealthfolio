@@ -1,14 +1,19 @@
-import { cloneElement } from "react";
-import { getHoldingsList } from "@/adapters";
+import { cloneElement, useImperativeHandle } from "react";
+import { getHoldingsList, searchActivities } from "@/adapters";
+import type { ActionPaletteGroup } from "@/components/action-palette";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
+import { BackendError } from "@/lib/backend-error";
+import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { ActivityType } from "@/lib/constants";
 import type {
   Account,
   AccountValuation,
+  ActivityDetails,
   CurrentAccountValuation,
   Holding,
   PerformanceResult,
@@ -22,7 +27,10 @@ import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-pe
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import AccountMetrics from "./account-metrics";
 import AccountPage from "./account-page";
+
+const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock("@/adapters", () => ({
   getContributionLimit: vi.fn(),
@@ -32,7 +40,35 @@ vi.mock("@/adapters", () => ({
 }));
 
 vi.mock("@/components/action-palette", () => ({
-  ActionPalette: () => <div>action-palette</div>,
+  ActionPalette: ({ groups }: { groups: ActionPaletteGroup[] }) =>
+    groups
+      .flatMap(({ items }) => items)
+      .map(({ label, onClick }) => (
+        <button key={label} onClick={onClick}>
+          {label}
+        </button>
+      )),
+}));
+
+vi.mock("@/pages/settings/accounts/components/account-edit-modal", () => ({
+  AccountEditModal: ({
+    account,
+    open,
+    onClose,
+    onSaved,
+  }: {
+    account?: Account;
+    open?: boolean;
+    onClose?: () => void;
+    onSaved?: (account: Account) => void;
+  }) =>
+    open && (
+      <>
+        <button onClick={onClose}>{`editing:${account?.id}`}</button>
+        <button onClick={() => onSaved?.({ ...account!, isArchived: true })}>archive</button>
+        <button onClick={() => onSaved?.(account!)}>save</button>
+      </>
+    ),
 }));
 
 vi.mock("@/components/history-chart", () => ({
@@ -54,6 +90,8 @@ vi.mock("@/hooks/use-calculate-portfolio", () => ({
 vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentValuation: vi.fn(),
 }));
+
+vi.mock("@/hooks/use-institutions", () => ({ useBrokerLogos: () => new Map() }));
 
 vi.mock("@/hooks/use-platform", () => ({
   useIsMobileViewport: vi.fn(),
@@ -99,6 +137,10 @@ vi.mock("@/pages/activity/components/mobile-forms/mobile-activity-form", () => (
   MobileActivityForm: () => <div>mobile-activity-form</div>,
 }));
 
+vi.mock("@/pages/activity/hooks/use-activity-list-display", () => ({
+  useActivityListDisplay: () => [{ account: true, price: false }, vi.fn()],
+}));
+
 vi.mock("@/pages/activity/hooks/use-activity-action-dialogs", () => ({
   useActivityActionDialogs: () => ({
     selectedActivity: undefined,
@@ -128,6 +170,40 @@ vi.mock("@/pages/activity/hooks/use-activity-search", () => ({
   })),
 }));
 
+const spendingSettings = vi.hoisted(() => ({
+  isEnabled: false,
+  isLoading: false,
+  accountIds: [] as string[],
+}));
+vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
+  useSpendingSettings: () => spendingSettings,
+}));
+const openAddForm = vi.hoisted(() => vi.fn());
+vi.mock("@/features/spending/components/spending-transactions-tab", () => ({
+  SpendingTransactionsTab: ({
+    accountId,
+    action,
+    ref,
+  }: {
+    accountId?: string;
+    action?: React.ReactNode;
+    ref?: React.Ref<{ openAddForm: () => void }>;
+  }) => {
+    useImperativeHandle(ref, () => ({ openAddForm }));
+    return (
+      <div data-testid="spending-list" data-account={accountId}>
+        {action}
+      </div>
+    );
+  },
+}));
+
+vi.mock("./credit-card-overview", () => ({
+  CreditCardOverview: ({ account }: { account: Account }) => (
+    <div data-testid="credit-card-overview">{account.id}</div>
+  ),
+}));
+
 vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
   PortfolioUpdateTrigger: ({
     children,
@@ -138,7 +214,7 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
     lastCalculatedAt?: string;
     notices?: string[];
   }) => (
-    <div>
+    <div data-testid="account-update-trigger">
       <div data-testid="account-as-of">{lastCalculatedAt ?? ""}</div>
       <div data-testid="account-notices">{JSON.stringify(notices ?? [])}</div>
       {children}
@@ -148,6 +224,13 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
 
 vi.mock("@/pages/holdings/components/holdings-edit-mode", () => ({
   HoldingsEditMode: () => <div>holdings-edit-mode</div>,
+}));
+
+// The popover has its own tests; here only the result the page hands it.
+vi.mock("@/components/return-percent", () => ({
+  ReturnPercent: ({ result }: { result: PerformanceResult | null }) => (
+    <span>{result ? `return-percent:${result.returns.twr.period}` : "return-percent:none"}</span>
+  ),
 }));
 
 vi.mock("@/pages/performance/hooks/use-performance-data", () => ({
@@ -185,7 +268,9 @@ vi.mock("@wealthfolio/ui", async () => {
     CardContent: Passthrough,
     CardHeader: Passthrough,
     CardTitle: Passthrough,
-    GainAmount: ({ value }: { value: number }) => <span>{`gain-amount:${value}`}</span>,
+    GainAmount: ({ value, currency }: { value: number; currency: string }) => (
+      <span data-currency={currency}>{`gain-amount:${value}`}</span>
+    ),
     GainPercent: ({ value }: { value: number }) => <span>{`gain-percent:${value}`}</span>,
     Icons: {
       Activity: Icon,
@@ -209,7 +294,18 @@ vi.mock("@wealthfolio/ui", async () => {
     ),
     Page: Passthrough,
     PageContent: Passthrough,
-    PageHeader: ({ children }: { children?: React.ReactNode }) => <header>{children}</header>,
+    PageHeader: ({
+      children,
+      actions,
+    }: {
+      children?: React.ReactNode;
+      actions?: React.ReactNode;
+    }) => (
+      <header>
+        {children}
+        {actions}
+      </header>
+    ),
     PrivacyAmount: ({ value, currency }: { value: number; currency: string }) => (
       <span>{`value:${currency}:${value}`}</span>
     ),
@@ -284,7 +380,7 @@ vi.mock("react-router-dom", async () => {
         {children}
       </a>
     ),
-    useNavigate: () => vi.fn(),
+    useNavigate: () => navigate,
     useParams: () => ({ id: "account-1" }),
     useSearchParams: () => {
       const [params, setParams] = react.useState(() => new URLSearchParams());
@@ -307,7 +403,7 @@ vi.mock("./account-holdings", () => ({
 }));
 
 vi.mock("./account-metrics", () => ({
-  default: () => <div>account-metrics</div>,
+  default: vi.fn(() => <div>account-metrics</div>),
 }));
 
 vi.mock("./account-snapshot-history", () => ({
@@ -329,6 +425,7 @@ const mockUseRecalculatePortfolioMutation = vi.mocked(useRecalculatePortfolioMut
 describe("AccountPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.assign(spendingSettings, { isEnabled: false, isLoading: false, accountIds: [] });
 
     mockUseSettingsContext.mockReturnValue({
       settings: createSettings(),
@@ -397,6 +494,127 @@ describe("AccountPage", () => {
     expect(screen.queryByText("value:USD:100")).not.toBeInTheDocument();
   });
 
+  it("never displays a cached gain in another currency during recalculation", () => {
+    mockAccountPage([createAccount()]);
+    mockUseCalculatePerformanceHistory.mockReturnValue({
+      data: [
+        {
+          ...createPerformanceResult(),
+          scope: { id: "account-1", currency: "EUR" },
+          summary: { amount: 42, amountStatus: "complete" },
+        },
+      ],
+      isRecalculating: true,
+    } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+    render(<AccountPage />);
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["ACCOUNT_PERFORMANCE_PENDING", "USD", true],
+    ["ACCOUNT_PERFORMANCE_PENDING", "EUR", false],
+    ["internal_error", "USD", false],
+  ] as const)("filters cached lifetime summaries on %s in %s", (code, currency, keep) => {
+    mockAccountPage([createAccount()]);
+    const data = { ...createPerformanceResult(), scope: { id: "account-1", currency } };
+    const original = mockUseQuery.getMockImplementation()!;
+    mockUseQuery.mockImplementation((options) =>
+      options.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY
+        ? ({ data, error: new BackendError(code) } as unknown as ReturnType<typeof useQuery>)
+        : original(options),
+    );
+    render(<AccountPage />);
+    const metrics = vi.mocked(AccountMetrics).mock.calls.at(-1)![0];
+    expect(metrics.allTimePerformance).toBe(keep ? data : null);
+    expect(metrics.isRecalculating).toBe(code === "ACCOUNT_PERFORMANCE_PENDING");
+  });
+
+  it("loads a separate lifetime summary only for a bounded transaction account", () => {
+    mockAccountPage([createAccount()]);
+    const summaryEnabled = () =>
+      mockUseQuery.mock.calls
+        .map(([query]) => query)
+        .filter((query) => query.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY)
+        .at(-1)?.enabled;
+    const { unmount } = render(<AccountPage />);
+    expect(summaryEnabled()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(summaryEnabled()).toBe(false);
+    unmount();
+
+    mockAccountPage([{ ...createAccount(), trackingMode: "HOLDINGS" }]);
+    render(<AccountPage />);
+    expect(summaryEnabled()).toBe(false);
+  });
+
+  it.each(["USD", "CAD"])(
+    "keeps USD gain in a %s portfolio when switching to ALL after a share transfer",
+    (currency) => {
+      mockUseSettingsContext.mockReturnValue({
+        settings: { ...createSettings(), baseCurrency: currency },
+      } as ReturnType<typeof useSettingsContext>);
+      const fxRateToBase = currency === "USD" ? 1 : 1.25;
+      const totalValueBase = 1320 * fxRateToBase;
+      const gain = 60;
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [
+          createHistoricalValuation({
+            totalValue: 1320,
+            netContribution: 1000,
+            baseCurrency: currency,
+            fxRateToBase,
+            totalValueBase,
+          }),
+        ],
+        isLoading: false,
+      } as ReturnType<typeof useValuationHistory>);
+      mockUseCurrentValuation.mockReturnValue({
+        isLoading: false,
+        isFetching: false,
+        error: null,
+        currentValuation: {
+          summary: { ...createCurrentSummary({ totalValueBase }), baseCurrency: currency },
+          accounts: [
+            createCurrentAccountValuation({
+              totalValue: 1320,
+              baseCurrency: currency,
+              fxRateToBase,
+              totalValueBase,
+            }),
+          ],
+        },
+      } as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            scope: { id: "account-1", currency: "USD" },
+            summary: {
+              amount: gain,
+              amountStatus: "complete",
+              basis: "marketValue",
+              quality: "ok",
+              basisStatus: "complete",
+              reasons: [],
+            },
+            returns: { twr: { period: 60 / 1260 }, moneyWeighted: {}, returnOnCost: {} },
+          },
+        ],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+
+      render(<AccountPage />);
+      expect(screen.getByText(`gain-amount:${gain}`)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "All time" }));
+      expect(screen.getByText(`return-percent:${60 / 1260}`)).toBeInTheDocument();
+      expect(screen.getByText(`gain-amount:${gain}`)).toHaveAttribute("data-currency", "USD");
+      expect(mockUseCalculatePerformanceHistory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ reportingCurrency: "account" }),
+      );
+    },
+  );
+
   it.each(["complete", "unavailable", "partialUnpriced"] as const)(
     "uses account-currency completeness for ALL returns (%s)",
     (accountValueStatus) => {
@@ -421,12 +639,34 @@ describe("AccountPage", () => {
         isFetching: false,
         error: null,
       } as unknown as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            summary: {
+              amount: 60,
+              amountStatus: "complete",
+              basis: "marketValue",
+              basisStatus: "complete",
+              quality: "ok",
+              reasons: [],
+            },
+            returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
+          },
+        ],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
       render(<AccountPage />);
       fireEvent.click(screen.getByRole("button", { name: "All time" }));
-      expect(Boolean(screen.queryByText("gain-amount:25"))).toBe(accountValueStatus === "complete");
-      expect(Boolean(screen.queryByText("gain-percent:0.25"))).toBe(
-        accountValueStatus === "complete",
+      expect(Boolean(screen.queryByText("gain-amount:60"))).toBe(accountValueStatus === "complete");
+      const accountReturn = screen.getByText(
+        accountValueStatus === "complete" ? "return-percent:0.25" : "return-percent:none",
       );
+      // The return opens its own popover: it is not part of the value's update
+      // card, which opens on hover.
+      expect(screen.getByTestId("account-update-trigger").contains(accountReturn)).toBe(false);
     },
   );
 
@@ -553,6 +793,169 @@ describe("AccountPage", () => {
     },
   );
 
+  describe("for an account in Spending", () => {
+    const mockSpendingAccount = (accountType: AccountType = AccountType.CASH) =>
+      mockAccountPage([{ ...createAccount(), accountType, name: "Checking" }]);
+    const lastSearch = () => mockUseActivitySearch.mock.calls.at(-1)?.[0];
+    /** How many of the account's activities Spending has no row for. */
+    const mockOutsideSpending = (result: { data?: number; isLoading?: boolean }) => {
+      const others = mockUseQuery.getMockImplementation()!;
+      mockUseQuery.mockImplementation((options, ...rest) =>
+        options.queryKey[1] === "outsideSpending"
+          ? ({ isLoading: false, ...result } as ReturnType<typeof useQuery>)
+          : others(options, ...rest),
+      );
+    };
+
+    it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
+      "shows a %s account's activities as Spending does, without the page's own search",
+      (accountType) => {
+        Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+        mockSpendingAccount(accountType);
+        mockOutsideSpending({ data: 0 });
+        render(<AccountPage />);
+
+        expect(screen.getByTestId("spending-list")).toHaveAttribute("data-account", "account-1");
+        expect(screen.getAllByRole("link", { name: /Explore/i })).toHaveLength(1);
+        expect(lastSearch()).toMatchObject({ filters: { accountIds: [] } });
+        expect(mockActivityTable).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+        expect(openAddForm).toHaveBeenCalledOnce();
+        expect(navigate).not.toHaveBeenCalled();
+      },
+    );
+
+    // A broker's cash account that sends its balance opens on its snapshots.
+    it("still records a transaction while the Spending list is not open", () => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockAccountPage([
+        {
+          ...createAccount(),
+          accountType: AccountType.CASH,
+          trackingMode: "HOLDINGS",
+          providerAccountId: "broker-1",
+        },
+      ]);
+      mockOutsideSpending({ data: 0 });
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
+    });
+
+    it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
+      "opens a %s account with what is owed only when it is a card",
+      (accountType) => {
+        mockSpendingAccount(accountType);
+        const others = mockUseQuery.getMockImplementation()!;
+        // Neither is an investment account, so neither lists holdings.
+        mockUseQuery.mockImplementation((options, ...rest) =>
+          options.queryKey[0] === QueryKeys.HOLDINGS
+            ? ({ data: { holdings: [], incompleteAccounts: [] } } as unknown as ReturnType<
+                typeof useQuery
+              >)
+            : others(options, ...rest),
+        );
+        render(<AccountPage />);
+        expect(Boolean(screen.queryByTestId("credit-card-overview"))).toBe(
+          accountType === AccountType.CREDIT_CARD,
+        );
+      },
+    );
+
+    it.each([
+      ["Spending is off", { isEnabled: false, accountIds: ["account-1"] }],
+      ["the account isn't in Spending", { isEnabled: true, accountIds: ["other"] }],
+    ])("keeps the activity table when %s", (_, settings) => {
+      Object.assign(spendingSettings, settings);
+      mockSpendingAccount();
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(openAddForm).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
+      expect(lastSearch()).toMatchObject({ filters: { accountIds: ["account-1"] } });
+      expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it("tells the activity table the account's type, which signs a card's interest", () => {
+      mockSpendingAccount(AccountType.CREDIT_CARD);
+      render(<AccountPage />);
+      const { accountTypeById } = mockActivityTable.mock.lastCall![0];
+      expect(accountTypeById?.get("account-1")).toBe("CREDIT_CARD");
+    });
+
+    it.each([
+      ["has activities Spending doesn't list", { data: 1 }],
+      ["can't tell whether it has any", { data: undefined }],
+    ])("keeps the activity table when the account %s", (_, result) => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockSpendingAccount();
+      mockOutsideSpending(result);
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      expect(lastSearch()).toMatchObject({ filters: { accountIds: ["account-1"] } });
+      expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it.each([
+      [AccountType.CASH, ["BUY", "SELL", "SPLIT", "DIVIDEND", "ADJUSTMENT", "UNKNOWN"]],
+      [
+        AccountType.CREDIT_CARD,
+        ["BUY", "SELL", "SPLIT", "DIVIDEND", "DEPOSIT", "TAX", "ADJUSTMENT", "UNKNOWN"],
+      ],
+    ])("counts what Spending doesn't list on a %s account", async (accountType, activityTypes) => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockSpendingAccount(accountType);
+      render(<AccountPage />);
+      vi.mocked(searchActivities).mockResolvedValue({ data: [], meta: { totalRowCount: 3 } });
+
+      const query = mockUseQuery.mock.calls
+        .map(([options]) => options)
+        .find((options) => options.queryKey[1] === "outsideSpending");
+
+      expect(query?.enabled).toBe(true);
+      await expect((query?.queryFn as () => Promise<number>)()).resolves.toBe(3);
+      expect(searchActivities).toHaveBeenLastCalledWith(
+        0,
+        1,
+        { accountIds: ["account-1"], activityTypes },
+        "",
+      );
+    });
+
+    it("keeps the activity table on an investment account", () => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockAccountPage([createAccount()]);
+      render(<AccountPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Activities" }));
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the Spending settings load", { isLoading: true }, {}],
+      [
+        "it knows Spending lists everything",
+        { isEnabled: true, accountIds: ["account-1"] },
+        { isLoading: true },
+      ],
+    ])("shows neither list until %s", (_, settings, result) => {
+      Object.assign(spendingSettings, settings);
+      mockSpendingAccount();
+      mockOutsideSpending(result);
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      expect(mockActivityTable).not.toHaveBeenCalled();
+      expect(lastSearch()).toMatchObject({ filters: { accountIds: [] } });
+    });
+  });
+
   it("asks for end-of-day cash on an investment account while its list runs in date order", () => {
     mockAccountPage([createAccount()]);
     render(<AccountPage />);
@@ -607,6 +1010,29 @@ describe("AccountPage", () => {
     expect(screen.queryByText("Old Broker (USD)")).not.toBeInTheDocument();
   });
 
+  it.each(["TRANSACTIONS", "HOLDINGS"] as const)(
+    "edits the account from the menu in %s mode",
+    (trackingMode) => {
+      mockAccountPage([{ ...createAccount(), trackingMode }]);
+      render(<AccountPage />);
+
+      fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
+      fireEvent.click(screen.getByText("editing:account-1"));
+      expect(screen.queryByText("editing:account-1")).not.toBeInTheDocument();
+    },
+  );
+
+  it("goes back once the account is archived, and stays after any other edit", () => {
+    mockAccountPage([createAccount()]);
+    render(<AccountPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
+    fireEvent.click(screen.getByText("save"));
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("archive"));
+    expect(navigate).toHaveBeenCalledWith(-1);
+  });
+
   it("loads activity markers for a hidden account", () => {
     mockAccountPage([{ ...createAccount(), isActive: false }]);
 
@@ -620,6 +1046,27 @@ describe("AccountPage", () => {
       .filter((options) => options.queryKey[1] === "markerTypes")
       .at(-1);
     expect(markerQuery?.enabled).toBe(true);
+  });
+
+  it("marks an activity on its day in the configured time zone", async () => {
+    mockAccountPage([createAccount()]);
+    // 03:00 UTC on Dec 1 is still Nov 30 in Chicago, the settings' zone.
+    vi.mocked(searchActivities).mockResolvedValue({
+      data: [createActivity("2026-12-01T03:00:00+00:00")],
+      meta: { totalRowCount: 1 },
+    });
+
+    render(<AccountPage />);
+
+    const markerQuery = mockUseQuery.mock.calls
+      .map(
+        ([options]) =>
+          options as { queryKey: unknown[]; queryFn: () => Promise<Map<string, Set<string>>> },
+      )
+      .filter((options) => options.queryKey[1] === "markerTypes")
+      .at(-1);
+    const markers = await markerQuery?.queryFn();
+    expect([...(markers?.keys() ?? [])]).toEqual(["2026-11-30"]);
   });
 
   it("defaults to the snapshots tab for holdings-mode accounts without a holdings tab", () => {
@@ -723,6 +1170,27 @@ function createAccount(): Account {
   };
 }
 
+function createActivity(date: string): ActivityDetails {
+  return {
+    id: "activity-1",
+    activityType: ActivityType.DEPOSIT,
+    date,
+    quantity: "0",
+    unitPrice: "0",
+    amount: "100",
+    fee: "0",
+    currency: "USD",
+    needsReview: false,
+    createdAt: date,
+    assetId: "",
+    updatedAt: date,
+    accountId: "account-1",
+    accountName: "Brokerage",
+    accountCurrency: "USD",
+    assetSymbol: "",
+  };
+}
+
 function createCashHolding(): Holding {
   return {
     id: "USD",
@@ -810,8 +1278,7 @@ function createCurrentSummary(overrides: {
 function createPerformanceResult(): PerformanceResult {
   return {
     scope: { id: "account-1", currency: "USD" },
-    mode: "valueReturn",
-    returns: { valueReturn: null },
+    returns: { twr: {}, moneyWeighted: {}, returnOnCost: {} },
     attribution: {
       contributions: 0,
       distributions: 0,
@@ -825,7 +1292,6 @@ function createPerformanceResult(): PerformanceResult {
     },
     risk: {},
     dataQuality: { status: "ok", warnings: [] },
-    series: [],
     period: { startDate: null, endDate: null },
   };
 }

@@ -37,7 +37,7 @@ import { Label } from "@wealthfolio/ui/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@wealthfolio/ui/components/ui/radio-group";
 import { ScrollArea } from "@wealthfolio/ui/components/ui/scroll-area";
 import { Textarea } from "@wealthfolio/ui/components/ui/textarea";
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useAmountFormatting, useNumberFormatting } from "@wealthfolio/ui";
@@ -78,6 +78,7 @@ interface MobileDetailsStepProps {
   amountWasEdited: RefObject<boolean>;
   /** Owned by the form root; which cash income amount the user typed last. */
   incomeAmountTypedLast: RefObject<IncomeAmountTypedLast>;
+  typeField?: ReactNode;
 }
 
 const INCOME_MODE_CASH = "CASH";
@@ -147,6 +148,7 @@ export function MobileDetailsStep({
   originalActivity,
   amountWasEdited,
   incomeAmountTypedLast,
+  typeField,
 }: MobileDetailsStepProps) {
   const { t } = useTranslation();
   const form = useFormContext<NewActivityFormValues>();
@@ -343,7 +345,7 @@ export function MobileDetailsStep({
   };
 
   const handleTransferModeChange = (mode: string) => {
-    setValue("transferMode" as any, mode, { shouldValidate: false });
+    setValue("transferMode" as any, mode, { shouldDirty: true, shouldValidate: false });
     if (mode === "cash") {
       setValue("assetId" as any, null);
       setValue("existingAssetId" as any, undefined);
@@ -359,7 +361,7 @@ export function MobileDetailsStep({
   };
 
   const handleExternalChange = (checked: boolean) => {
-    setValue("isExternal" as any, checked, { shouldValidate: false });
+    setValue("isExternal" as any, checked, { shouldDirty: true, shouldValidate: false });
     if (checked) {
       const externalAccountId =
         direction === "in" ? toAccountId || accountId : accountId || toAccountId;
@@ -380,7 +382,7 @@ export function MobileDetailsStep({
   };
 
   const handleDirectionChange = (value: string) => {
-    setValue("direction" as any, value, { shouldValidate: false });
+    setValue("direction" as any, value, { shouldDirty: true, shouldValidate: false });
     // Update activityType based on direction
     setValue(
       "activityType",
@@ -791,7 +793,8 @@ export function MobileDetailsStep({
   return (
     <div className="flex h-full flex-col">
       <ScrollArea>
-        <div className="form-mobile-spacing pb-4">
+        <div className="form-mobile-spacing px-4 pt-4 pb-8">
+          {typeField}
           <FormSection title={t("activity:form.section_asset_account")} action={headerAction}>
             {assetTypeSelector}
             {/* External checkbox + direction (transfers) */}
@@ -1355,6 +1358,27 @@ export function MobileDetailsStep({
             {needsInternalCashTransferAmounts && !isSameAccountCashTransfer && (
               <InternalTransferCurrencyFields />
             )}
+            <FormField
+              control={control}
+              name="description"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-base leading-none font-medium">
+                    {t("activity:mobile_description_optional")}
+                  </FormLabel>
+                  <FormControl>
+                    <Textarea
+                      dir="auto"
+                      className="resize-none text-base sm:text-sm"
+                      rows={2}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             {/* Comment */}
             <FormField
               control={control}
@@ -1362,7 +1386,7 @@ export function MobileDetailsStep({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel className="text-base leading-none font-medium">
-                    {t("activity:mobile_description_optional")}
+                    {t("activity:form.label_notes")}
                   </FormLabel>
                   <FormControl>
                     <Textarea
@@ -1390,7 +1414,7 @@ export function MobileDetailsStep({
           open={accountSheetOpen}
           onOpenChange={setAccountSheetOpen}
           onSelect={(accountValue) => {
-            setValue("accountId", accountValue);
+            setValue("accountId", accountValue, { shouldDirty: true });
             setAccountSheetOpen(false);
           }}
         />
@@ -1402,7 +1426,7 @@ export function MobileDetailsStep({
             open={toAccountSheetOpen}
             onOpenChange={setToAccountSheetOpen}
             onSelect={(accountValue) => {
-              setValue("toAccountId" as any, accountValue);
+              setValue("toAccountId" as any, accountValue, { shouldDirty: true });
               setToAccountSheetOpen(false);
             }}
           />
@@ -1462,7 +1486,11 @@ function MobileAccountSheet({
                   onSelect={() => onSelect(account.value)}
                   className="flex items-center gap-2"
                 >
-                  <AccountTypeIconTile accountType={account.accountType} />
+                  <AccountTypeIconTile
+                    accountType={account.accountType}
+                    accountId={account.value}
+                    platformId={account.platformId}
+                  />
                   <span className="min-w-0 flex-1 truncate">{account.label}</span>
                   <span className="text-muted-foreground shrink-0 text-sm">{account.currency}</span>
                   {account.value === value ? (

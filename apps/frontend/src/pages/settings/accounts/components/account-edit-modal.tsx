@@ -8,9 +8,11 @@ export interface AccountEditModalProps {
   account?: Account;
   open?: boolean;
   onClose?: () => void;
+  /** Called after closing, with the account as saved. */
+  onSaved?: (account: Account) => void;
 }
 
-export function AccountEditModal({ account, open, onClose }: AccountEditModalProps) {
+export function AccountEditModal({ account, open, onClose, onSaved }: AccountEditModalProps) {
   const { settings } = useSettingsContext();
 
   const defaultValues = {
@@ -23,6 +25,7 @@ export function AccountEditModal({ account, open, onClose }: AccountEditModalPro
       | "CRYPTOCURRENCY",
     group: account?.group ?? undefined,
     accountNumber: account?.accountNumber ?? "",
+    platformId: account?.platformId ?? null,
     currency: account?.currency ?? settings?.baseCurrency ?? "USD",
     isDefault: account?.isDefault ?? false,
     isActive: account?.id ? account?.isActive : true,
@@ -40,7 +43,10 @@ export function AccountEditModal({ account, open, onClose }: AccountEditModalPro
         <AccountForm
           defaultValues={defaultValues}
           isSynced={!!account?.providerAccountId}
-          onSuccess={onClose}
+          onSuccess={(saved) => {
+            onClose?.();
+            if (saved) onSaved?.(saved);
+          }}
         />
       </DialogContent>
     </Dialog>

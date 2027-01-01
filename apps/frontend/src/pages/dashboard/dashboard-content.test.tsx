@@ -9,11 +9,15 @@ import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useHoldings } from "@/hooks/use-holdings";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { useSettingsContext } from "@/lib/settings-provider";
+import type { HistoryChart } from "@/components/history-chart";
+import { getAutomaticHistoryChartScale } from "@/components/history-chart-scale";
+import type { ComponentProps } from "react";
 import { DashboardContent } from "./dashboard-content";
 
 const uiMocks = vi.hoisted(() => ({
   realIntervals: false,
   intervalCode: "3M" as "3M" | "ALL",
+  chartProps: undefined as unknown,
   togglePrivacy: vi.fn(),
 }));
 
@@ -34,7 +38,10 @@ vi.mock("@/hooks/use-calculate-portfolio", () => ({
 }));
 
 vi.mock("@/components/history-chart", () => ({
-  HistoryChart: () => <div>history-chart</div>,
+  HistoryChart: (props: unknown) => {
+    uiMocks.chartProps = props;
+    return <div>history-chart</div>;
+  },
 }));
 
 vi.mock("@/hooks", () => ({
@@ -68,6 +75,7 @@ vi.mock("@wealthfolio/ui", async () => {
   return {
     GainAmount: ({ value }: { value: number }) => <span>{`gain-amount:${value}`}</span>,
     GainPercent: ({ value }: { value: number }) => <span>{`gain-percent:${value}`}</span>,
+    useNumberFormatting: () => ({ formatPercent: (value: number) => `${value * 100}%` }),
     getInitialIntervalData: (code?: "ALL" | "3M", asOf?: Date) =>
       uiMocks.realIntervals
         ? getInitialIntervalData(code, asOf)
@@ -96,7 +104,7 @@ vi.mock("@wealthfolio/ui", async () => {
     useDateFormatting: () => ({
       formatDate: () => "Jun 1, 2026",
       formatTime: () => "12:30",
-      formatCalendarDate: (value: string) => value,
+      formatCalendarDate: () => "Jun 1, 2026",
     }),
   };
 });
@@ -129,8 +137,8 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", async (importOriginal) => 
   };
 });
 
-vi.mock("@/features/spending/components/spending-date-picker", () => ({
-  SpendingDatePicker: () => null,
+vi.mock("@/features/spending/components/date-period-picker", () => ({
+  DatePeriodPicker: () => <div>date-period-picker</div>,
 }));
 
 vi.mock("./accounts-summary", () => ({
@@ -229,6 +237,48 @@ describe("DashboardContent", () => {
     },
   );
 
+  it("draws the net deposit line on 3M when the value is about a fifth above it", () => {
+    mockCurrentValuation(22_100_000);
+    mockUseSettingsContext.mockReturnValue({
+      settings: { baseCurrency: "USD" },
+    } as unknown as ReturnType<typeof useSettingsContext>);
+    mockUseHoldings.mockReturnValue({
+      holdings: [],
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useHoldings>);
+    // About a fifth above deposits all along, with a 2.8M deposit in October.
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [
+        ["2026-09-23", 18_100_000, 15_400_000],
+        ["2026-10-20", 18_500_000, 15_400_000],
+        ["2026-10-21", 21_600_000, 18_200_000],
+        ["2026-11-27", 21_970_000, 18_200_000],
+        ["2026-12-21", 22_200_000, 18_200_000],
+      ].map(([valuationDate, totalValueBase, netContributionBase]) => ({
+        valuationDate,
+        totalValueBase,
+        netContributionBase,
+        valueStatus: "complete",
+      })),
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useValuationHistory>);
+    mockUseQuery.mockReturnValue({ isLoading: false, data: null } as unknown as ReturnType<
+      typeof useQuery
+    >);
+
+    render(<DashboardContent />);
+
+    const props = uiMocks.chartProps as ComponentProps<typeof HistoryChart>;
+    const scale = getAutomaticHistoryChartScale(props.data, {
+      mode: props.scaleMode,
+      minDomainSpanRatio: props.minDomainSpanRatio,
+      netContributionMaxDomainSpanRatio: props.netContributionMaxDomainSpanRatio,
+    });
+    expect(scale.showNetContribution).toBe(true);
+  });
+
   it("keeps history gaps visible without reporting growth across an incomplete period", () => {
     mockCurrentValuation(125);
     mockUseSettingsContext.mockReturnValue({
@@ -251,7 +301,8 @@ describe("DashboardContent", () => {
     mockUseQuery.mockReturnValue({
       isLoading: false,
       data: {
-        summary: { amountStatus: "complete", percentStatus: "complete", amount: 25, percent: 0.25 },
+        summary: { amountStatus: "complete", amount: 25 },
+        returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
       },
     } as unknown as ReturnType<typeof useQuery>);
     render(<DashboardContent />);
@@ -304,12 +355,8 @@ describe("DashboardContent", () => {
       mockUseQuery.mockReturnValue({
         isLoading: false,
         data: {
-          summary: {
-            amountStatus: "complete",
-            percentStatus: "complete",
-            amount: 25,
-            percent: 0.25,
-          },
+          summary: { amountStatus: "complete", amount: 25 },
+          returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
         },
       } as unknown as ReturnType<typeof useQuery>);
       render(<DashboardContent />);
@@ -320,6 +367,40 @@ describe("DashboardContent", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    ["a custom month", { kind: "month", monthKey: "2019-12" }, true],
+    ["a custom range", { kind: "range", from: "2019-12-01", to: "2019-12-15" }, true],
+    ["a preset", null, false],
+  ] as const)(
+    "offers the period controls only for a custom period when there is no data (%s)",
+    (_label, pick, shown) => {
+      window.localStorage.setItem("dashboard-period", JSON.stringify(pick));
+      try {
+        mockUseSettingsContext.mockReturnValue({
+          settings: { baseCurrency: "USD", timezone: "UTC" },
+        } as ReturnType<typeof useSettingsContext>);
+        mockCurrentValuation();
+        mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
+          typeof useHoldings
+        >);
+        mockUseValuationHistory.mockReturnValue({
+          valuationHistory: [],
+          isLoading: false,
+          isPlaceholderData: false,
+          isError: false,
+        });
+        mockUseQuery.mockReturnValue({ data: null, isLoading: false } as ReturnType<
+          typeof useQuery
+        >);
+        render(<DashboardContent />);
+        expect(Boolean(screen.queryByText("interval-selector"))).toBe(shown);
+        expect(Boolean(screen.queryByText("date-period-picker"))).toBe(shown);
+      } finally {
+        window.localStorage.removeItem("dashboard-period");
+      }
+    },
+  );
 
   it("does not pass backend performance warnings to dashboard header notices", () => {
     mockCurrentValuation(125);
@@ -349,13 +430,10 @@ describe("DashboardContent", () => {
       data: {
         scope: { id: "portfolio:all", currency: "USD" },
         period: { startDate: "2026-03-01", endDate: "2026-06-01" },
-        mode: "timeWeighted",
         returns: {
-          twr: 0.1,
-          annualizedTwr: null,
-          irr: null,
-          annualizedIrr: null,
-          valueReturn: 0.1,
+          twr: { period: 0.1 },
+          moneyWeighted: { period: 0.1 },
+          returnOnCost: {},
         },
         attribution: {
           contributions: 0,
@@ -381,7 +459,6 @@ describe("DashboardContent", () => {
           warnings: ["Backend performance warning that belongs in Health Center."],
           notApplicableReasons: [],
         },
-        series: [],
       },
     } as unknown as ReturnType<typeof useQuery>);
 
@@ -538,7 +615,12 @@ describe("DashboardContent", () => {
       mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
         typeof useHoldings
       >);
-      mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [],
+        isLoading: false,
+        isPlaceholderData: false,
+        isError: false,
+      });
       mockUseQuery.mockReturnValue({ data: undefined, isLoading: false } as ReturnType<
         typeof useQuery
       >);
@@ -562,7 +644,12 @@ describe("DashboardContent", () => {
     mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
       typeof useHoldings
     >);
-    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [],
+      isLoading: false,
+      isPlaceholderData: false,
+      isError: false,
+    });
     mockUseQuery.mockReturnValue({ data: null, isLoading: false } as ReturnType<typeof useQuery>);
     const scope = { type: "portfolio", portfolioId: "retirement" } as const;
     render(<DashboardContent scope={scope} scopeLabel="Retirement" accountIds={["account-1"]} />);
@@ -589,7 +676,12 @@ describe("DashboardContent", () => {
     mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
       typeof useHoldings
     >);
-    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [],
+      isLoading: false,
+      isPlaceholderData: false,
+      isError: false,
+    });
     mockUseQuery.mockReturnValue({ data: null, isLoading: false } as ReturnType<typeof useQuery>);
     render(<DashboardContent scopeLabel="All Accounts" />);
     expect(screen.queryByText("All Accounts")).not.toBeInTheDocument();

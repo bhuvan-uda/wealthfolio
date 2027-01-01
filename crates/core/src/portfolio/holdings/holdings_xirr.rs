@@ -229,8 +229,64 @@ pub(super) fn xirr_of(series: &[(NaiveDate, f64)]) -> Option<Decimal> {
     if series.len() < 2 {
         return None;
     }
-    let rate = wealthfolio_portfolio_engine::solve_xirr(series).ok()?;
+    let rate = solve_xirr(series)?;
     Decimal::from_f64(rate).map(|rate| rate.round_dp(XIRR_PRECISION))
+}
+
+/// Annual rate that makes the net present value of dated cash flows zero
+/// (Excel's XIRR, on a 365.25-day year), by bisection. Outflows are
+/// negative, inflows positive; the earliest date is the origin. `None` when
+/// the flows never change sign or no rate is found.
+fn solve_xirr(cash_flows: &[(NaiveDate, f64)]) -> Option<f64> {
+    let has_positive = cash_flows.iter().any(|(_, a)| *a > 0.0);
+    let has_negative = cash_flows.iter().any(|(_, a)| *a < 0.0);
+    if !has_positive || !has_negative {
+        return None;
+    }
+    let origin = cash_flows.iter().map(|(date, _)| *date).min()?;
+    let npv = |rate: f64| -> Option<f64> {
+        if rate <= -0.999_999_999 {
+            return None;
+        }
+        let base = 1.0 + rate;
+        let mut total = 0.0;
+        for (date, amount) in cash_flows {
+            let years = (*date - origin).num_days() as f64 / 365.25;
+            total += amount / base.powf(years);
+        }
+        total.is_finite().then_some(total)
+    };
+
+    let mut low = -0.999_999;
+    let mut high = 10.0;
+    let mut npv_low = npv(low)?;
+    let mut npv_high = npv(high).unwrap_or(f64::NAN);
+    let mut expanded = 0;
+    while npv_low.signum() == npv_high.signum() && expanded < 16 {
+        high *= 2.0;
+        npv_high = npv(high).unwrap_or(f64::NAN);
+        if !npv_high.is_finite() {
+            break;
+        }
+        expanded += 1;
+    }
+    if !npv_high.is_finite() || npv_low.signum() == npv_high.signum() {
+        return None;
+    }
+    for _ in 0..128 {
+        let mid = (low + high) / 2.0;
+        let npv_mid = npv(mid)?;
+        if npv_mid.abs() < 1e-7 || (high - low).abs() < 1e-10 {
+            return Some(mid);
+        }
+        if npv_low.signum() == npv_mid.signum() {
+            low = mid;
+            npv_low = npv_mid;
+        } else {
+            high = mid;
+        }
+    }
+    None
 }
 
 #[cfg(test)]

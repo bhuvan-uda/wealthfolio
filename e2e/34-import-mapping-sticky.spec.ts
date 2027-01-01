@@ -39,7 +39,7 @@ async function openActivityPreview(page: Page, csv: string) {
     mimeType: "text/csv",
     buffer: Buffer.from(csv),
   });
-  await expect(page.getByText("CSV Preview")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("File Preview")).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: /Configure Mapping/i }).click();
 
   const table = page.getByRole("tabpanel", { name: "Activity Preview" }).locator("table");
@@ -69,7 +69,11 @@ test("mapping preview keeps its header and # column pinned while it scrolls", as
     // A body row now sits under the header and a body # cell under the corner.
     const midX = boxRect.left + boxRect.width / 2;
     const headerHit = hit(midX, theadRect.top + theadRect.height / 2);
-    const cornerHit = hit(cornerRect.left + 4, cornerRect.top + 4);
+    // The middle of the corner cell: its own corner is outside the card's rounded one.
+    const cornerHit = hit(
+      cornerRect.left + cornerRect.width / 2,
+      cornerRect.top + cornerRect.height / 2,
+    );
     const numberColumnHit = hit(cornerRect.left + 4, theadRect.bottom + 20);
 
     return {

@@ -1,10 +1,12 @@
 import { getAccounts } from "@/adapters";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
+import { PhoneSelectionAction, PhoneSelectionBar } from "@/components/phone-selection";
 import { SwipablePage, type SwipablePageView } from "@/components/page";
 import {
   SpendingTransactionsTab,
   type SpendingTransactionsTabHandle,
 } from "@/features/spending/components/spending-transactions-tab";
+import { DeleteTransactionsDialog } from "@/features/spending/components/delete-transactions-dialog";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
 import { SyncButton } from "@/features/wealthfolio-connect/components/sync-button";
 import { useShowConnectAccountLink } from "@/features/wealthfolio-connect/hooks/use-show-connect-account-link";
@@ -17,7 +19,6 @@ import { ActivityType } from "@/lib/constants";
 import { debounce } from "@/lib/debounce";
 import { QueryKeys } from "@/lib/query-keys";
 import { Account, AccountScope, ActivityDetails } from "@/lib/types";
-import { formatDateISO } from "@/lib/utils";
 import { AlternativeAssetQuickAddModal } from "@/pages/asset/alternative-assets";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
@@ -30,6 +31,11 @@ import { ActivityDataGrid } from "./components/activity-data-grid/activity-data-
 import { ActivityDeleteModal } from "./components/activity-delete-modal";
 import { ActivityForm } from "./components/activity-form";
 import { ActivityMobileControls } from "./components/activity-mobile-controls";
+import {
+  spansAccounts,
+  useActivityListDisplay,
+  type ActivityListDisplay,
+} from "./hooks/use-activity-list-display";
 import { ActivityPagination } from "./components/activity-pagination";
 import ActivityTable from "./components/activity-table/activity-table";
 import ActivityTableMobile from "./components/activity-table/activity-table-mobile";
@@ -40,17 +46,19 @@ import { MobileActivityForm } from "./components/mobile-forms/mobile-activity-fo
 import { TransferMatchDialog } from "./components/transfer-match-dialog";
 import { useActivityActionDialogs } from "./hooks/use-activity-action-dialogs";
 import { isConversionActivity } from "./utils/conversion-counterpart";
+import { useActivitySelection } from "./hooks/use-activity-selection";
 import { useActivitySearch, type ActivityStatusFilter } from "./hooks/use-activity-search";
+import {
+  ACTIVITY_DATE_RANGE_KEY,
+  fromDateRange,
+  toDateRange,
+  type ActivityDateRangeFilter,
+} from "./utils/date-range-filter";
 import {
   clearActivityUrlFilters,
   resolveActivityTabFromUrlFilters,
   resolveActivityUrlFilters,
 } from "./utils/url-filters";
-
-interface ActivityDateRangeFilter {
-  from?: string;
-  to?: string;
-}
 
 interface InvestmentFilterOverrides {
   accountScope?: AccountScope;
@@ -64,26 +72,6 @@ interface InvestmentFilterOverrides {
 const ALL_ACCOUNT_SCOPE: AccountScope = { type: "all" };
 const EMPTY_ACTIVITY_TYPES: ActivityType[] = [];
 const EMPTY_INSTRUMENT_TYPES: string[] = [];
-
-function parseLocalDate(value?: string): Date | undefined {
-  if (!value) return undefined;
-  const [year, month, day] = value.split("-").map(Number);
-  if (!year || !month || !day) return undefined;
-  return new Date(year, month - 1, day);
-}
-
-function toDateRange(value: ActivityDateRangeFilter): DateRange | undefined {
-  const from = parseLocalDate(value.from);
-  const to = parseLocalDate(value.to);
-  return from || to ? { from, to } : undefined;
-}
-
-function fromDateRange(range: DateRange | undefined): ActivityDateRangeFilter {
-  return {
-    ...(range?.from ? { from: formatDateISO(range.from) } : {}),
-    ...(range?.to ? { to: formatDateISO(range.to) } : {}),
-  };
-}
 
 interface ActivityPageProps {
   initialAction?: "transfer-holdings";
@@ -148,7 +136,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
   const [persistedStatusFilter, setPersistedStatusFilter] =
     usePersistentState<ActivityStatusFilter>("activity-filter-status", "all");
   const [selectedDateRange, setSelectedDateRange] = usePersistentState<ActivityDateRangeFilter>(
-    "activity-filter-date-range",
+    ACTIVITY_DATE_RANGE_KEY,
     {},
   );
   const [searchInput, setSearchInput] = usePersistentState<string>("activity-filter-search", "");
@@ -164,6 +152,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     "activity-mobile-view-compact",
     true,
   );
+  const [listDisplay, setListDisplay] = useActivityListDisplay();
   // Pagination state for datagrid view
   const [pageIndex, setPageIndex] = usePersistentState("activity-datagrid-page-index", 0);
   const [pageSize, setPageSize] = usePersistentState("activity-datagrid-page-size", 50);
@@ -397,6 +386,12 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     return accounts.filter((a) => !excluded.has(a.id));
   }, [accounts, spendingAccountIds, isSpendingEnabled]);
 
+  // Each account's type, so a row menu can offer a card's own actions.
+  const accountTypeById = useMemo(
+    () => new Map(accounts.map((account) => [account.id, account.accountType])),
+    [accounts],
+  );
+
   const investmentAccountIds = useMemo(
     () => investmentAccounts.map((a) => a.id),
     [investmentAccounts],
@@ -419,6 +414,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         label: account.name,
         currency: account.currency,
         accountType: account.accountType,
+        platformId: account.platformId,
         group: account.group,
         restrictionLevel: getActivityRestrictionLevel(account),
       }));
@@ -437,6 +433,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           label: account.name,
           currency: account.currency,
           accountType: account.accountType,
+          platformId: account.platformId,
           group: account.group,
           restrictionLevel: getActivityRestrictionLevel(account),
         })),
@@ -535,6 +532,19 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
   // Use appropriate data based on view mode. The ?activity=<id> deep-link is
   // applied server-side via the activityIds filter, so no client-side narrowing.
   const tableActivities = infiniteSearch.data;
+  const selection = useActivitySelection(tableActivities);
+  const [confirmsBulkDelete, setConfirmsBulkDelete] = useState(false);
+  const displayOption = (id: keyof ActivityListDisplay, label: string) => ({
+    id,
+    label,
+    checked: listDisplay[id],
+    onChange: (checked: boolean) => setListDisplay((prev) => ({ ...prev, [id]: checked })),
+  });
+  // Account is offered only while the list has several to tell apart.
+  const displayOptions = [
+    ...(spansAccounts(tableActivities) ? [displayOption("account", t("common:account"))] : []),
+    displayOption("price", t("activity:field_price")),
+  ];
   const datagridActivities = paginatedSearch.data;
   const totalFetched = tableActivities.length;
   const totalRowCount = shouldUseDatagridView
@@ -778,6 +788,12 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           onResetFilters={clearInvestmentsFilters}
           isCompactView={isCompactView}
           onCompactViewChange={setIsCompactView}
+          displayOptions={displayOptions}
+          selection={{
+            active: selection.active,
+            disabled: tableActivities.length === 0,
+            onToggle: () => (selection.active ? selection.stop() : selection.start()),
+          }}
           onFilterChange={setMobileFilters}
         />
       ) : (
@@ -811,14 +827,18 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         <ActivityTableMobile
           activities={tableActivities}
           isCompactView={isCompactView}
+          selection={isMobileViewport ? selection : undefined}
+          display={listDisplay}
           groupByDay={isDateOrder}
           handleEdit={handleEdit}
           handleDelete={handleDelete}
           onDuplicate={handleDuplicate}
           onLinkTransfer={handleLinkTransfer}
           onUnlinkTransfer={handleUnlinkTransfer}
+          accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}
@@ -855,8 +875,10 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           handleDelete={handleDelete}
           onLinkTransfer={handleLinkTransfer}
           onUnlinkTransfer={handleUnlinkTransfer}
+          accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}
@@ -873,6 +895,33 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           totalFetched={totalFetched}
           totalCount={infiniteSearch.totalRowCount}
         />
+      )}
+
+      {isMobileViewport && selection.active && (
+        <PhoneSelectionBar
+          selectedCount={selection.selected.length}
+          allSelected={selection.allSelected}
+          onToggleSelectAll={selection.toggleAll}
+          onDone={selection.stop}
+        >
+          <PhoneSelectionAction
+            icon={Icons.Check}
+            label={
+              selection.toReview.length > 0
+                ? t("activity:datagrid.approve_count", { count: selection.toReview.length })
+                : t("spending:transactions.approve")
+            }
+            disabled={selection.toReview.length === 0 || selection.isSaving}
+            onClick={() => void selection.approve()}
+          />
+          <PhoneSelectionAction
+            icon={Icons.Trash}
+            label={t("common:delete")}
+            disabled={selection.selected.length === 0 || selection.isSaving}
+            onClick={() => setConfirmsBulkDelete(true)}
+            className="text-destructive hover:text-destructive"
+          />
+        </PhoneSelectionBar>
       )}
     </div>
   );
@@ -904,6 +953,18 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         conversion={isConversionActivity(selectedActivity)}
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
+      />
+      <DeleteTransactionsDialog
+        open={confirmsBulkDelete}
+        count={selection.selected.length}
+        note={
+          selection.selected.some((activity) => activity.sourceGroupId)
+            ? t("activity:delete_modal.selection_linked_desc")
+            : undefined
+        }
+        isPending={selection.isSaving}
+        onConfirm={() => void selection.remove().then(() => setConfirmsBulkDelete(false))}
+        onCancel={() => setConfirmsBulkDelete(false)}
       />
       <BulkHoldingsModal
         open={showBulkHoldingsForm}
