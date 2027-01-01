@@ -13,6 +13,9 @@ pub const DATA_SOURCE_US_TREASURY_CALC: &str = "US_TREASURY_CALC";
 pub const DATA_SOURCE_BOERSE_FRANKFURT: &str = "BOERSE_FRANKFURT";
 pub const DATA_SOURCE_AMFI: &str = "AMFI";
 pub const DATA_SOURCE_MOEX: &str = "MOEX";
+/// FRED economic series (inflation on the performance page). Not a quote
+/// provider: no asset syncs through it, so it is not in `MARKET_DATA_PROVIDER_IDS`.
+pub const DATA_SOURCE_FRED: &str = "FRED";
 pub const DATA_SOURCE_BROKER: &str = "BROKER";
 pub use wealthfolio_market_data::provider::DATA_SOURCE_CUSTOM_SCRAPER;
 pub const MARKET_DATA_PROVIDER_IDS: [&str; 11] = [

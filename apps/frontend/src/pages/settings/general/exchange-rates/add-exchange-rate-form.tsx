@@ -131,7 +131,10 @@ export function AddExchangeRateForm({
   const { data: providers } = useMarketDataProviders();
   const { data: customProviders = [] } = useCustomProviders();
   const sourceProviders =
-    providers?.filter((p) => p.id !== "CUSTOM_SCRAPER" && p.providerType !== "custom") ?? [];
+    providers?.filter(
+      // FRED serves economic series, not exchange rates.
+      (p) => p.id !== "CUSTOM_SCRAPER" && p.id !== "FRED" && p.providerType !== "custom",
+    ) ?? [];
   const enabledCustomProviders = customProviders.filter((cp) => cp.enabled);
   const form = useForm<ExchangeRateFormData>({
     resolver: zodResolver(exchangeRateSchema) as Resolver<ExchangeRateFormData>,

@@ -666,6 +666,18 @@ pub trait QuoteServiceTrait: Send + Sync {
         unimplemented!("fetch_dividends is not implemented for this quote service")
     }
 
+    /// Observations of a FRED economic series (such as a consumer price index)
+    /// dated from `start` to `end`, oldest first. `None` when the FRED
+    /// provider is turned off or has no API key, so nothing is requested.
+    async fn fetch_fred_series(
+        &self,
+        _series_id: &str,
+        _start: NaiveDate,
+        _end: NaiveDate,
+    ) -> Result<Option<Vec<(NaiveDate, rust_decimal::Decimal)>>> {
+        Ok(None)
+    }
+
     // =========================================================================
     // Sync Operations (via QuoteSyncService)
     // =========================================================================
@@ -2046,6 +2058,37 @@ where
             .await
     }
 
+    async fn fetch_fred_series(
+        &self,
+        series_id: &str,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) -> Result<Option<Vec<(NaiveDate, rust_decimal::Decimal)>>> {
+        use super::constants::DATA_SOURCE_FRED;
+
+        let enabled = self
+            .provider_settings_store
+            .get_provider(DATA_SOURCE_FRED)
+            .map(|setting| setting.enabled)
+            .unwrap_or(false);
+        if !enabled {
+            return Ok(None);
+        }
+        let Some(api_key) = self
+            .secret_store
+            .get_secret(DATA_SOURCE_FRED)?
+            .filter(|key| !key.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        let client = wealthfolio_market_data::FredClient::new(api_key.trim().to_string());
+        let points = client
+            .fetch_observations(series_id, start, end)
+            .await
+            .map_err(super::client::MarketDataClientError::from)?;
+        Ok(Some(points))
+    }
+
     async fn fetch_dividends(&self, params: FetchDividendsParams) -> Result<Vec<DividendEvent>> {
         let FetchDividendsParams {
             symbol,
@@ -2445,6 +2488,7 @@ where
                     | DATA_SOURCE_MARKET_DATA_APP
                     | DATA_SOURCE_METAL_PRICE_API
                     | DATA_SOURCE_FINNHUB
+                    | DATA_SOURCE_FRED
             );
             // Check if API key is set (skip for disabled providers to avoid keychain prompts)
             let has_key = if requires_key && setting.enabled {
@@ -4871,6 +4915,100 @@ mod tests {
             Arc::new(MockSecretStore),
         )
         .await
+    }
+
+    fn fred_setting(enabled: bool) -> MarketDataProviderSetting {
+        MarketDataProviderSetting {
+            id: "FRED".to_string(),
+            name: "FRED".to_string(),
+            description: "FRED".to_string(),
+            url: None,
+            priority: 16,
+            enabled,
+            logo_filename: None,
+            last_synced_at: None,
+            last_sync_status: None,
+            last_sync_error: None,
+            capabilities: None,
+            provider_type: None,
+        }
+    }
+
+    /// Fails the test if FRED's key is read: a disabled provider asks for nothing.
+    struct KeyMustNotBeReadSecretStore;
+
+    impl SecretStore for KeyMustNotBeReadSecretStore {
+        fn set_secret(&self, _service: &str, _secret: &str) -> Result<()> {
+            Ok(())
+        }
+
+        fn get_secret(&self, service: &str) -> Result<Option<String>> {
+            panic!("secret {service} must not be read while FRED is turned off");
+        }
+
+        fn delete_secret(&self, _service: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    async fn fred_quote_service(
+        providers: Vec<MarketDataProviderSetting>,
+        secret_store: Arc<dyn SecretStore>,
+    ) -> Result<
+        QuoteService<
+            RangeQuoteStore,
+            MockSyncStateStore,
+            MockProviderSettingsStore,
+            PositionStatusAssetRepository,
+            NoopActivityRepository,
+        >,
+    > {
+        QuoteService::new(
+            Arc::new(RangeQuoteStore {
+                quotes: vec![],
+                range_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                states: Arc::new(Mutex::new(HashMap::new())),
+            }),
+            Arc::new(MockProviderSettingsStore { providers }),
+            Arc::new(PositionStatusAssetRepository {
+                assets: HashMap::new(),
+                reactivated: Arc::new(Mutex::new(Vec::new())),
+                deactivated: Arc::new(Mutex::new(Vec::new())),
+                list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(NoopActivityRepository),
+            secret_store,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn fetch_fred_series_requests_nothing_until_fred_is_on_with_a_key() -> Result<()> {
+        let start = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2025, 12, 31).unwrap();
+
+        // Missing row and turned-off row: the key is never read.
+        for providers in [vec![], vec![fred_setting(false)]] {
+            let service =
+                fred_quote_service(providers, Arc::new(KeyMustNotBeReadSecretStore)).await?;
+            assert!(service
+                .fetch_fred_series("INDCPIALLMINMEI", start, end)
+                .await?
+                .is_none());
+        }
+
+        // Turned on without a key: nothing to request with.
+        let service =
+            fred_quote_service(vec![fred_setting(true)], Arc::new(MockSecretStore)).await?;
+        assert!(service
+            .fetch_fred_series("INDCPIALLMINMEI", start, end)
+            .await?
+            .is_none());
+        Ok(())
     }
 
     #[tokio::test]

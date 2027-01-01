@@ -450,6 +450,11 @@ impl PerformanceService {
                 start_date, end_date
             ))));
         }
+        if let Some(series_id) = asset_id.strip_prefix(FRED_BENCHMARK_PREFIX) {
+            return self
+                .fred_series_performance(asset_id, series_id, start_date, end_date)
+                .await;
+        }
         let quotes = self
             .quotes
             .fetch_quotes_for_symbol(asset_id, "USD", start_date, end_date)
@@ -514,6 +519,79 @@ impl PerformanceService {
         let mut result = from_kernel(engine::measure_price_series(asset_id, &currency, &points));
         if let Some(warning) = fx_warning {
             result.data_quality.warnings.push(warning);
+        }
+        Ok(result)
+    }
+
+    /// Growth of a FRED series, such as a consumer price index, over the
+    /// period: how much prices rose. An index has no currency, so it is
+    /// reported in the base currency and never converted. The last
+    /// observation on or before `start` is placed on `start`, so a monthly
+    /// series covers the whole period.
+    async fn fred_series_performance(
+        &self,
+        benchmark_id: &str,
+        series_id: &str,
+        start_date: NaiveDate,
+        end_date: NaiveDate,
+    ) -> Result<PerformanceResult> {
+        let currency = self.base_currency();
+        let observations = match self
+            .quotes
+            .fetch_fred_series(
+                series_id,
+                start_date - Duration::days(FRED_LOOKBACK_DAYS),
+                end_date,
+            )
+            .await
+        {
+            Ok(Some(observations)) => observations,
+            Ok(None) => {
+                return Ok(unavailable_performance_metrics(
+                    benchmark_id,
+                    currency,
+                    Some(start_date),
+                    Some(end_date),
+                    "Inflation unavailable: turn on FRED and add its API key in Settings > Market Data.",
+                ));
+            }
+            Err(error) => {
+                warn!("FRED series '{}' could not be read: {}", series_id, error);
+                return Ok(unavailable_performance_metrics(
+                    benchmark_id,
+                    currency,
+                    Some(start_date),
+                    Some(end_date),
+                    format!("Inflation unavailable: FRED couldn't provide {series_id} ({error})."),
+                ));
+            }
+        };
+        let points = fred_points_for_period(&observations, start_date, end_date);
+        if points.is_empty() {
+            return Ok(unavailable_performance_metrics(
+                benchmark_id,
+                currency,
+                Some(start_date),
+                Some(end_date),
+                format!(
+                    "Inflation unavailable: FRED has no {series_id} figures for the selected period yet."
+                ),
+            ));
+        }
+        let currency_code = Currency::parse(&currency)
+            .unwrap_or_else(|| Currency::parse("USD").expect("valid currency"));
+        let mut result = from_kernel(engine::measure_price_series(
+            benchmark_id,
+            &currency_code,
+            &points,
+        ));
+        if let Some((last_day, _)) = observations.last() {
+            if (end_date - *last_day).num_days() > FRED_STALE_SERIES_DAYS {
+                result.data_quality.warnings.push(format!(
+                    "FRED's latest {series_id} figure is for {}, so the inflation line stops there.",
+                    last_day.format("%B %Y")
+                ));
+            }
         }
         Ok(result)
     }
@@ -595,6 +673,36 @@ impl PerformanceService {
 /// Rates further than this from the day they convert are flagged on the
 /// result: the series then misses part of the currency's move.
 const STALE_FX_RATE_DAYS: i64 = 7;
+
+/// Benchmark IDs of FRED economic series: `FRED:<series id>`, such as
+/// `FRED:INDCPIALLMINMEI` for India's consumer price index.
+pub const FRED_BENCHMARK_PREFIX: &str = "FRED:";
+/// How far before the period a FRED series is read, to find the monthly
+/// figure in force on the period's first day.
+const FRED_LOOKBACK_DAYS: i64 = 70;
+/// Days the latest FRED figure may trail the period's end before a warning.
+/// Monthly price indices are published weeks after their month.
+const FRED_STALE_SERIES_DAYS: i64 = 75;
+
+/// Observations inside the period, with the last one on or before `start`
+/// moved to `start`. Sorted by date.
+fn fred_points_for_period(
+    observations: &[(NaiveDate, Decimal)],
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Vec<(NaiveDate, Decimal)> {
+    let mut points: Vec<(NaiveDate, Decimal)> = Vec::new();
+    if let Some((_, value)) = observations.iter().rev().find(|(day, _)| *day <= start) {
+        points.push((start, *value));
+    }
+    points.extend(
+        observations
+            .iter()
+            .filter(|(day, _)| *day > start && *day <= end)
+            .copied(),
+    );
+    points
+}
 
 struct PriceConversion {
     points: Vec<(NaiveDate, Decimal)>,
@@ -947,6 +1055,61 @@ mod tests {
 
     fn day(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 1, d).expect("valid date")
+    }
+
+    fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).expect("valid date")
+    }
+
+    #[test]
+    fn fred_points_start_from_the_figure_in_force_on_the_first_day() {
+        let observations = vec![
+            (ymd(2025, 11, 1), dec!(100)),
+            (ymd(2025, 12, 1), dec!(101)),
+            (ymd(2026, 1, 1), dec!(102)),
+            (ymd(2026, 2, 1), dec!(103)),
+            (ymd(2026, 3, 1), dec!(104)),
+        ];
+        let points = fred_points_for_period(&observations, ymd(2025, 12, 15), ymd(2026, 2, 20));
+        assert_eq!(
+            points,
+            vec![
+                (ymd(2025, 12, 15), dec!(101)),
+                (ymd(2026, 1, 1), dec!(102)),
+                (ymd(2026, 2, 1), dec!(103)),
+            ]
+        );
+        // A figure dated on the first day is used as it is.
+        let points = fred_points_for_period(&observations, ymd(2026, 1, 1), ymd(2026, 1, 31));
+        assert_eq!(points, vec![(ymd(2026, 1, 1), dec!(102))]);
+    }
+
+    #[test]
+    fn fred_points_keep_the_latest_figure_when_the_series_ends_early() {
+        let observations = vec![(ymd(2025, 2, 1), dec!(100)), (ymd(2025, 3, 1), dec!(101))];
+        // Only figures from the lookback window before the period: the one in
+        // force on the first day still anchors the line.
+        let points = fred_points_for_period(&observations, ymd(2025, 4, 10), ymd(2025, 7, 10));
+        assert_eq!(points, vec![(ymd(2025, 4, 10), dec!(101))]);
+        assert!(fred_points_for_period(&[], ymd(2025, 4, 10), ymd(2025, 7, 10)).is_empty());
+    }
+
+    #[test]
+    fn fred_series_growth_is_the_inflation_over_the_period() {
+        let observations = vec![
+            (ymd(2025, 1, 1), dec!(200)),
+            (ymd(2025, 7, 1), dec!(206)),
+            (ymd(2026, 1, 1), dec!(210)),
+        ];
+        let points = fred_points_for_period(&observations, ymd(2025, 1, 1), ymd(2026, 1, 1));
+        let currency = Currency::parse("INR").expect("valid currency");
+        let result = from_kernel(engine::measure_price_series(
+            "FRED:INDCPIALLMINMEI",
+            &currency,
+            &points,
+        ));
+        assert_eq!(result.returns.value_return, Some(dec!(0.05)));
+        assert_eq!(result.series.last().map(|p| p.date), Some(ymd(2026, 1, 1)));
     }
 
     fn observation(from: &str, to: &str, d: u32, rate: Decimal) -> FxObservation {

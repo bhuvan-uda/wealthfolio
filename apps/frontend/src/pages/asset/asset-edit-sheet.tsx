@@ -538,10 +538,13 @@ export function AssetEditSheet({
   const { data: marketDataProviders = [] } = useMarketDataProviders();
   const { data: customProviders = [] } = useCustomProviders();
 
-  // Built-in providers only (exclude CUSTOM_SCRAPER dispatcher and custom provider rows)
+  // Built-in quote providers only (exclude the CUSTOM_SCRAPER dispatcher, custom
+  // provider rows and FRED, which serves economic series and prices no asset)
   const builtinProviders = useMemo(
     () =>
-      marketDataProviders.filter((p) => p.id !== "CUSTOM_SCRAPER" && p.providerType !== "custom"),
+      marketDataProviders.filter(
+        (p) => p.id !== "CUSTOM_SCRAPER" && p.id !== "FRED" && p.providerType !== "custom",
+      ),
     [marketDataProviders],
   );
 
