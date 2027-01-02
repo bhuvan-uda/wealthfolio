@@ -212,16 +212,21 @@ export function riskValue(
   return value == null ? null : Number(value);
 }
 
-/** The other method's figure for the panel: its yearly rate from one year, else the period. */
+/**
+ * The other method's figure for the panel: its yearly rate when there is one
+ * (XIRR from 30 days, time-weighted from a year), else the period.
+ */
 export function otherMethodFigure(
   result: PerformanceResult,
   view: ChosenReturnView,
   t: TFunction,
 ): { value: number | null; label: string; shortLabel: string } {
-  const annualized = shouldDisplayAnnualizedPerformanceReturn(result)
-    ? performanceViewAnnualized(result, view)
-    : null;
   const isMoneyWeighted = view === "moneyWeighted";
+  // The engine gives money-weighted a yearly rate (XIRR) from 30 days on.
+  const annualized =
+    isMoneyWeighted || shouldDisplayAnnualizedPerformanceReturn(result)
+      ? performanceViewAnnualized(result, view)
+      : null;
   if (annualized != null) {
     return {
       value: annualized,
@@ -543,12 +548,12 @@ export function buildSelectedItemData({
       ? presentWarning(rawReason, accountNamesById, numberFormatting)
       : undefined,
     warningTerms: Array.from(accountNamesById.values()),
-    // Annualizing a few months extrapolates them into a misleading yearly rate.
-    // A replayed benchmark's money-weighted view already applies the one-year
-    // minimum to the replay's calendar dates, which can reach 365 days when
-    // the last trading quote in `result.period` falls on the Friday before.
+    // Annualizing a few months of time-weighted return extrapolates them into
+    // a misleading yearly rate, so that waits for a year. Money-weighted shows
+    // its yearly rate (XIRR) whenever the engine gives one, from 30 days on,
+    // for a replayed benchmark too.
     annualizedReturn:
-      (benchmarkReplayed && shownView === "moneyWeighted") ||
+      (shownView === "moneyWeighted" && (!isSymbol || benchmarkReplayed)) ||
       shouldDisplayAnnualizedPerformanceReturn(result)
         ? (presented?.annualized ?? null)
         : null,

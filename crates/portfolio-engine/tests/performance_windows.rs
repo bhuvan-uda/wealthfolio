@@ -3264,8 +3264,11 @@ activities:
     let mwr = |id| account(&p, id, window(None)).returns.money_weighted;
     let exit = mwr("exit");
     assert_eq!(exit.period, Some(dec!(-0.1)));
+    // 0.9^(365.25/31) - 1: the yearly rate counts the month the money was
+    // in, not the idle days after the full exit.
     assert_eq!(
-        exit.annualized, None,
+        exit.annualized,
+        Some(dec!(-0.71101624)),
         "idle days cannot turn a month into a year"
     );
     let partial = mwr("partial");

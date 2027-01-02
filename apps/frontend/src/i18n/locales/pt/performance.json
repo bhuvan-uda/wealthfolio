@@ -275,7 +275,7 @@
   },
   "metric_info": {
     "time_weighted_return": "A rentabilidade ponderada por tempo (TWR) mostra como seus investimentos se saíram, como se você nunca tivesse adicionado ou retirado dinheiro. Use-a para comparar com um índice. A partir de um ano, também é mostrada como taxa anual.",
-    "money_weighted_return": "A rentabilidade ponderada por dinheiro (MWR) mostra quanto seu dinheiro realmente rendeu, considerando quando você o adicionou ou retirou: a única taxa de crescimento que transforma o que você aportou, menos o que retirou, no que você tem hoje. A partir de um ano, também é mostrada como taxa anual.",
+    "money_weighted_return": "A rentabilidade ponderada por dinheiro (MWR) mostra quanto seu dinheiro realmente rendeu, considerando quando você o adicionou ou retirou: a única taxa de crescimento que transforma o que você aportou, menos o que retirou, no que você tem hoje. A partir de 30 dias, também é mostrada como taxa anual.",
     "simple_return": "A rentabilidade simples compara o ganho ou a perda total com as contribuições líquidas. É cumulativa e não é ponderada por tempo.",
     "return_on_cost": "O retorno sobre o investimento (ROI) compara seu ganho com o dinheiro que você investiu. Contas por posições o usam em todo o histórico, e carteiras que incluem uma o usam em todos os períodos, pois nelas depósitos e retiradas não são registrados.",
     "price_return": "A rentabilidade do preço mede a variação do preço do título selecionado no período selecionado.",

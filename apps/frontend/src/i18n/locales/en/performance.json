@@ -273,7 +273,7 @@
   },
   "metric_info": {
     "time_weighted_return": "Time-weighted return (TWR) shows how your investments did, as if you never added or withdrew money. Use it to compare with an index. From one year on, it is also shown as a yearly rate.",
-    "money_weighted_return": "Money-weighted return (MWR) shows what your money actually earned, counting when you added or withdrew it: the one rate of growth that turns what you put in, less what you took out, into what you have now. From one year on, it is also shown as a yearly rate, labelled XIRR.",
+    "money_weighted_return": "Money-weighted return (MWR) shows what your money actually earned, counting when you added or withdrew it: the one rate of growth that turns what you put in, less what you took out, into what you have now. From 30 days on, it is also shown as a yearly rate, labelled XIRR.",
     "simple_return": "Simple return compares total gain or loss with net contributions. It is cumulative and not time weighted.",
     "return_on_cost": "Return on investment (ROI) compares your gain with the money you put in. Accounts tracked by holdings use it over their full history, and portfolios that include one use it for every period, because deposits and withdrawals are not recorded there.",
     "price_return": "Price return measures the selected symbol's price change over the selected period.",

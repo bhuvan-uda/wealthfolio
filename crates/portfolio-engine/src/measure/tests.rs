@@ -1074,12 +1074,26 @@ fn the_yearly_money_weighted_rate_is_the_period_rate_over_a_year() {
     // 1.1^(365.25/400) - 1: the yearly rate counts from the opening day,
     // not from the first close.
     assert_eq!(view.annualized, Some(dec!(0.09092952)));
-    // Under a year there is no yearly rate, for either method.
+    // Under a year, money-weighted still gives its yearly rate (XIRR) from
+    // 30 days on; time-weighted waits for a full year.
     let short = vec![
         dated("2026-01-01", dec!(1000), z, z),
         dated("2026-12-30", dec!(1010), z, z),
     ];
     let result = measured(&short, MeasureProfile::Full);
+    assert_eq!(result.returns.money_weighted.period, Some(dec!(0.01)));
+    // 1.01^(365.25/363) - 1
+    assert_eq!(
+        result.returns.money_weighted.annualized,
+        Some(dec!(0.01006229))
+    );
+    assert_eq!(result.returns.twr.annualized, None);
+    // Under 30 days neither method has one.
+    let month = vec![
+        dated("2026-01-01", dec!(1000), z, z),
+        dated("2026-01-20", dec!(1010), z, z),
+    ];
+    let result = measured(&month, MeasureProfile::Full);
     assert_eq!(result.returns.money_weighted.period, Some(dec!(0.01)));
     assert_eq!(result.returns.money_weighted.annualized, None);
     assert_eq!(result.returns.twr.annualized, None);
@@ -1186,7 +1200,8 @@ fn funded(date: &str, total: Decimal, inflow: Decimal) -> DailyValuation {
 #[test]
 fn income_before_funding_does_not_lengthen_the_yearly_rate() {
     // A year of income before the first deposit, then six months funded:
-    // neither method has a year of history to give a yearly rate for.
+    // time-weighted has no year of history to give a yearly rate for, and
+    // money-weighted counts its yearly rate over the six funded months only.
     let z = Decimal::ZERO;
     let history = vec![
         unfunded("2024-06-01", dec!(10)),
@@ -1197,8 +1212,12 @@ fn income_before_funding_does_not_lengthen_the_yearly_rate() {
     let returns = measured_from(&history, MeasureProfile::Full, Baseline::Inception).returns;
     assert!(returns.twr.period.is_some());
     assert_eq!(returns.twr.annualized, None);
-    assert!(returns.money_weighted.period.is_some());
-    assert_eq!(returns.money_weighted.annualized, None);
+    let period = returns.money_weighted.period.unwrap();
+    let annualized = returns.money_weighted.annualized.unwrap();
+    // Over half a year, the yearly rate is above the period rate; counted
+    // from the first income a year earlier, it would be below it.
+    assert!(annualized > period);
+    assert_eq!(annualized, dec!(0.20735552));
 }
 
 #[test]

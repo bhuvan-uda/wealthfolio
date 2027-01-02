@@ -273,7 +273,7 @@
   },
   "metric_info": {
     "time_weighted_return": "Die zeitgewichtete Rendite (TWR) zeigt, wie sich Ihre Anlagen entwickelt haben, als hätten Sie nie Geld ein- oder ausgezahlt. Sie eignet sich für den Vergleich mit einem Index. Ab einem Jahr wird sie auch als jährliche Rate angezeigt.",
-    "money_weighted_return": "Die geldgewichtete Rendite (MWR) zeigt, was Ihr Geld tatsächlich verdient hat, unter Berücksichtigung, wann Sie ein- oder ausgezahlt haben: die eine Wachstumsrate, mit der aus Ihren Einzahlungen abzüglich Ihrer Auszahlungen Ihr heutiger Wert wird. Ab einem Jahr wird sie auch als jährliche Rate angezeigt.",
+    "money_weighted_return": "Die geldgewichtete Rendite (MWR) zeigt, was Ihr Geld tatsächlich verdient hat, unter Berücksichtigung, wann Sie ein- oder ausgezahlt haben: die eine Wachstumsrate, mit der aus Ihren Einzahlungen abzüglich Ihrer Auszahlungen Ihr heutiger Wert wird. Ab 30 Tagen wird sie auch als jährliche Rate angezeigt.",
     "simple_return": "Die einfache Rendite vergleicht den gesamten Gewinn oder Verlust mit den Nettoeinzahlungen. Sie ist kumulativ und nicht zeitgewichtet.",
     "return_on_cost": "Die Kapitalrendite (ROI) vergleicht Ihren Gewinn mit dem Geld, das Sie investiert haben. Bestandskonten verwenden sie über ihre gesamte Historie, und Portfolios, die eines enthalten, in jedem Zeitraum, da Ein- und Auszahlungen dort nicht erfasst werden.",
     "price_return": "Die Kursrendite misst die Kursänderung des gewählten Wertpapiers im gewählten Zeitraum.",

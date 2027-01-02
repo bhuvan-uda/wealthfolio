@@ -275,7 +275,7 @@
   },
   "metric_info": {
     "time_weighted_return": "Il rendimento ponderato nel tempo (TWR) mostra come sono andati i tuoi investimenti, come se non avessi mai aggiunto o prelevato denaro. Usalo per il confronto con un indice. Da un anno in su viene mostrato anche come tasso annuo.",
-    "money_weighted_return": "Il rendimento ponderato per il capitale (MWR) mostra quanto ha guadagnato davvero il tuo denaro, considerando quando l'hai aggiunto o prelevato: l'unico tasso di crescita che trasforma quanto hai versato, meno quanto hai prelevato, in quello che hai oggi. Da un anno in su viene mostrato anche come tasso annuo.",
+    "money_weighted_return": "Il rendimento ponderato per il capitale (MWR) mostra quanto ha guadagnato davvero il tuo denaro, considerando quando l'hai aggiunto o prelevato: l'unico tasso di crescita che trasforma quanto hai versato, meno quanto hai prelevato, in quello che hai oggi. Da 30 giorni in su viene mostrato anche come tasso annuo.",
     "simple_return": "Il rendimento semplice confronta il guadagno o la perdita totale con i versamenti netti. È cumulativo e non è ponderato nel tempo.",
     "return_on_cost": "Il ritorno sull'investimento (ROI) confronta il tuo guadagno con il denaro che hai investito. I conti per posizioni lo usano su tutta la loro storia, e i portafogli che ne includono uno lo usano per ogni periodo, perché versamenti e prelievi non vi sono registrati.",
     "price_return": "Il rendimento del prezzo misura la variazione del prezzo del titolo selezionato nel periodo selezionato.",

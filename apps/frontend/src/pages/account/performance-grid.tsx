@@ -95,7 +95,8 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
   const mwrAnnualized = performanceViewAnnualized(performance, "moneyWeighted") ?? undefined;
   const shouldDisplayAnnualized = shouldDisplayAnnualizedPerformanceReturn(performance);
   const showAnnualizedTwr = shouldDisplayAnnualized && twrAnnualized !== undefined;
-  const showAnnualizedMwr = shouldDisplayAnnualized && mwrAnnualized !== undefined;
+  // XIRR: the engine gives money-weighted a yearly rate from 30 days on.
+  const showAnnualizedMwr = mwrAnnualized !== undefined;
   const twrDisplayValue = showAnnualizedTwr ? twrAnnualized : twrValue;
   const mwrDisplayValue = showAnnualizedMwr ? mwrAnnualized : mwrValue;
   const twrInfoText = showAnnualizedTwr
