@@ -14,13 +14,10 @@ import type { PerformanceResult } from "@/lib/types";
 import { PerformanceGrid } from "./performance-grid";
 
 vi.mock("@/components/metric-display", () => ({
-  HOLDINGS_MODE_MAX_DRAWDOWN_INFO_KEY:
-    "performance:metric_info.holdings_max_drawdown",
-  HOLDINGS_MODE_VOLATILITY_INFO_KEY:
-    "performance:metric_info.holdings_volatility",
+  HOLDINGS_MODE_MAX_DRAWDOWN_INFO_KEY: "performance:metric_info.holdings_max_drawdown",
+  HOLDINGS_MODE_VOLATILITY_INFO_KEY: "performance:metric_info.holdings_volatility",
   MAX_DRAWDOWN_INFO_KEY: "performance:metric_info.max_drawdown",
-  MONEY_WEIGHTED_RETURN_INFO_KEY:
-    "performance:metric_info.money_weighted_return",
+  MONEY_WEIGHTED_RETURN_INFO_KEY: "performance:metric_info.money_weighted_return",
   RETURN_ON_COST_INFO_KEY: "performance:metric_info.return_on_cost",
   TIME_WEIGHTED_RETURN_INFO_KEY: "performance:metric_info.time_weighted_return",
   VOLATILITY_INFO_KEY: "performance:metric_info.volatility",
@@ -35,9 +32,8 @@ vi.mock("@/components/metric-display", () => ({
     onOpenDetails,
   }: MetricDisplayProps) => (
     <div data-testid={`metric-${label}`}>
-      {label}:{value ?? "N/A"}:{annualizedValue ?? ""}:
-      {secondaryValueLabel ?? ""}={secondaryValue ?? ""}:{emptyReason ?? ""}:
-      {infoText}
+      {label}:{value ?? "N/A"}:{annualizedValue ?? ""}:{secondaryValueLabel ?? ""}=
+      {secondaryValue ?? ""}:{emptyReason ?? ""}:{infoText}
       {onOpenDetails && (
         <button type="button" onClick={onOpenDetails}>
           Open {label}
@@ -47,9 +43,7 @@ vi.mock("@/components/metric-display", () => ({
   ),
 }));
 
-function performanceResult(
-  overrides: Partial<PerformanceResult> = {},
-): PerformanceResult {
+function performanceResult(overrides: Partial<PerformanceResult> = {}): PerformanceResult {
   return {
     scope: { id: "account-1", currency: "USD" },
     period: { startDate: "2026-06-01", endDate: "2026-06-30" },
@@ -113,37 +107,27 @@ describe("PerformanceGrid", () => {
         <PerformanceGrid performance={performance} isHoldingsMode isAllTime />
       </I18nextProvider>,
     );
-    expect(
-      screen.getByTestId(`metric-${zhAccount.volatility}`),
-    ).toHaveTextContent(zhPerformance.metric_info.holdings_volatility);
-    expect(
-      screen.getByTestId(`metric-${zhAccount.volatility}`),
-    ).toHaveTextContent(":0.1:");
-    expect(
-      screen.getByTestId(`metric-${zhAccount.max_drawdown}`),
-    ).toHaveTextContent(zhPerformance.metric_info.holdings_max_drawdown);
-    expect(
-      screen.getByTestId(`metric-${zhAccount.metric.return_on_cost}`),
-    ).toHaveTextContent("Book basis is incomplete.");
+    expect(screen.getByTestId(`metric-${zhAccount.volatility}`)).toHaveTextContent(
+      zhPerformance.metric_info.holdings_volatility,
+    );
+    expect(screen.getByTestId(`metric-${zhAccount.volatility}`)).toHaveTextContent(":0.1:");
+    expect(screen.getByTestId(`metric-${zhAccount.max_drawdown}`)).toHaveTextContent(
+      zhPerformance.metric_info.holdings_max_drawdown,
+    );
+    expect(screen.getByTestId(`metric-${zhAccount.metric.return_on_cost}`)).toHaveTextContent(
+      "Book basis is incomplete.",
+    );
     await act(() => i18n.changeLanguage("en"));
-    expect(
-      screen.getByTestId(`metric-${enAccount.volatility}`),
-    ).toHaveTextContent(enPerformance.metric_info.holdings_volatility);
+    expect(screen.getByTestId(`metric-${enAccount.volatility}`)).toHaveTextContent(
+      enPerformance.metric_info.holdings_volatility,
+    );
     expect(performance).toEqual(original);
   });
 
   it("shows the engine's reason when a holdings return on cost is unavailable", () => {
-    render(
-      <PerformanceGrid
-        performance={performanceResult()}
-        isHoldingsMode
-        isAllTime
-      />,
-    );
+    render(<PerformanceGrid performance={performanceResult()} isHoldingsMode isAllTime />);
 
-    expect(
-      screen.getByTestId("metric-Return on Investment (ROI)"),
-    ).toHaveTextContent(
+    expect(screen.getByTestId("metric-Return on Investment (ROI)")).toHaveTextContent(
       "Return on Investment (ROI):N/A::=:Book basis is incomplete.",
     );
   });
@@ -165,9 +149,9 @@ describe("PerformanceGrid", () => {
       />,
     );
 
-    expect(
-      screen.getByTestId("metric-Return on Investment (ROI)"),
-    ).toHaveTextContent("Return on Investment (ROI):0.42");
+    expect(screen.getByTestId("metric-Return on Investment (ROI)")).toHaveTextContent(
+      "Return on Investment (ROI):0.42",
+    );
   });
 
   it("shows a holdings account's time-weighted return for a dated period", () => {
@@ -197,13 +181,11 @@ describe("PerformanceGrid", () => {
         performance={performanceResult({
           returns: {
             twr: {
-              unavailableReason:
-                "TWR unavailable because valuation coverage is unavailable.",
+              unavailableReason: "TWR unavailable because valuation coverage is unavailable.",
             },
             moneyWeighted: { unavailableReason: "MWR unavailable." },
             returnOnCost: {
-              unavailableReason:
-                "ROI applies to holdings accounts over their full history.",
+              unavailableReason: "ROI applies to holdings accounts over their full history.",
             },
           },
         })}
@@ -231,9 +213,9 @@ describe("PerformanceGrid", () => {
       />,
     );
 
-    expect(
-      screen.getByTestId("metric-Money-Weighted Return"),
-    ).toHaveTextContent("Money-Weighted Return:0.06");
+    expect(screen.getByTestId("metric-Money-Weighted Return")).toHaveTextContent(
+      "Money-Weighted Return:0.06",
+    );
   });
 
   it("shows annualized TWR and IRR for periods of at least one year", () => {
@@ -259,12 +241,8 @@ describe("PerformanceGrid", () => {
       />,
     );
 
-    expect(screen.getByTestId("metric-Annualized TWR")).toHaveTextContent(
-      "Annualized TWR:0.1927",
-    );
-    expect(screen.getByTestId("metric-Annualized TWR")).toHaveTextContent(
-      "Cumulative TWR=1.9751",
-    );
+    expect(screen.getByTestId("metric-Annualized TWR")).toHaveTextContent("Annualized TWR:0.1927");
+    expect(screen.getByTestId("metric-Annualized TWR")).toHaveTextContent("Cumulative TWR=1.9751");
     expect(screen.getByTestId("metric-Annualized TWR")).toHaveTextContent(
       "Hover the value to see cumulative TWR.",
     );
@@ -291,9 +269,7 @@ describe("PerformanceGrid", () => {
     expect(screen.getByTestId("metric-Time Weighted Return")).toHaveTextContent(
       "Time Weighted Return:0.12::=",
     );
-    expect(screen.getByTestId("metric-XIRR")).toHaveTextContent(
-      "XIRR:0.29::Cumulative MWR=0.14",
-    );
+    expect(screen.getByTestId("metric-XIRR")).toHaveTextContent("XIRR:0.29::Cumulative MWR=0.14");
   });
 
   it("opens the risk details from the volatility and drawdown tiles of either mode", async () => {
@@ -309,9 +285,7 @@ describe("PerformanceGrid", () => {
         />,
       );
       expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(2);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Open Max Drawdown" }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: "Open Max Drawdown" }));
       expect(onOpenRisk).toHaveBeenCalledTimes(1);
       unmount();
     }
@@ -319,11 +293,7 @@ describe("PerformanceGrid", () => {
 
   it("offers no risk details when the engine has neither figure", () => {
     render(
-      <PerformanceGrid
-        performance={performanceResult()}
-        isHoldingsMode
-        onOpenRisk={vi.fn()}
-      />,
+      <PerformanceGrid performance={performanceResult()} isHoldingsMode onOpenRisk={vi.fn()} />,
     );
     expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
   });

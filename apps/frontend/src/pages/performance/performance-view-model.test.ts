@@ -14,9 +14,7 @@ const numberFormatting = {
   formatDecimal: (value: string | number) => Number(value).toFixed(2),
 };
 
-function sampleResult(
-  overrides: Partial<PerformanceResult> = {},
-): PerformanceResult {
+function sampleResult(overrides: Partial<PerformanceResult> = {}): PerformanceResult {
   return {
     scope: { id: "SPY", currency: "USD" },
     period: { startDate: "2026-01-01", endDate: "2026-06-01" },
@@ -75,9 +73,7 @@ describe("performance-view-model", () => {
     });
     expect(twrShown.annualizedReturn).toBeNull();
     expect(twrShown.secondaryReturn).toBe(0.2);
-    expect(twrShown.secondaryReturnLabel).toBe(
-      enPerformance.metric.annualized_mwr,
-    );
+    expect(twrShown.secondaryReturnLabel).toBe(enPerformance.metric.annualized_mwr);
 
     const mwrShown = buildSelectedItemData({
       id: "TOTAL",
@@ -91,16 +87,12 @@ describe("performance-view-model", () => {
       t,
     });
     expect(mwrShown.annualizedReturn).toBe(0.2);
-    expect(mwrShown.annualizedReturnLabel).toBe(
-      enPerformance.metric.annualized_mwr,
-    );
+    expect(mwrShown.annualizedReturnLabel).toBe(enPerformance.metric.annualized_mwr);
     expect(mwrShown.secondaryReturn).toBe(0.1);
   });
 
   it("provides short labels directly from metricPresentation", () => {
-    expect(metricPresentation("twr", t).shortLabel).toBe(
-      enPerformance.metric.time_weighted_short,
-    );
+    expect(metricPresentation("twr", t).shortLabel).toBe(enPerformance.metric.time_weighted_short);
     expect(metricPresentation("moneyWeighted", t).shortLabel).toBe(
       enPerformance.metric.money_weighted_short,
     );
@@ -116,9 +108,7 @@ describe("performance-view-model", () => {
 
     const generic = benchmarkPresentation("moneyWeighted", t);
     expect(generic.label).toBe(enPerformance.metric.benchmark_money_weighted);
-    expect(generic.shortLabel).toBe(
-      enPerformance.metric.benchmark_money_weighted_short,
-    );
+    expect(generic.shortLabel).toBe(enPerformance.metric.benchmark_money_weighted_short);
   });
 
   it("keeps a lump-sum replayed benchmark labelled as replayed even when MWR equals price return", () => {
@@ -194,11 +184,7 @@ describe("performance-view-model", () => {
         returnOnCost: {},
       },
     });
-    const build = (
-      returnView: "twr" | "moneyWeighted",
-      isSymbol = false,
-      replayed = false,
-    ) =>
+    const build = (returnView: "twr" | "moneyWeighted", isSymbol = false, replayed = false) =>
       buildSelectedItemData({
         id: isSymbol ? "SPY" : "portfolio:all",
         name: isSymbol ? "SPY" : "All Portfolio",
@@ -213,23 +199,13 @@ describe("performance-view-model", () => {
 
     const moneyWeighted = build("moneyWeighted");
     expect(moneyWeighted.annualizedReturn).toBe(0.045);
-    expect(moneyWeighted.annualizedReturnLabel).toBe(
-      enPerformance.metric.annualized_mwr,
-    );
-    expect(moneyWeighted.annualizedReturnShortLabel).toBe(
-      enPerformance.metric.ann_mwr_short,
-    );
-    expect(moneyWeighted.secondaryReturnShortLabel).toBe(
-      enPerformance.metric.ann_twr_short,
-    );
+    expect(moneyWeighted.annualizedReturnLabel).toBe(enPerformance.metric.annualized_mwr);
+    expect(moneyWeighted.annualizedReturnShortLabel).toBe(enPerformance.metric.ann_mwr_short);
+    expect(moneyWeighted.secondaryReturnShortLabel).toBe(enPerformance.metric.ann_twr_short);
 
     const timeWeighted = build("twr");
-    expect(timeWeighted.annualizedReturnShortLabel).toBe(
-      enPerformance.metric.ann_twr_short,
-    );
-    expect(timeWeighted.secondaryReturnShortLabel).toBe(
-      enPerformance.metric.ann_mwr_short,
-    );
+    expect(timeWeighted.annualizedReturnShortLabel).toBe(enPerformance.metric.ann_twr_short);
+    expect(timeWeighted.secondaryReturnShortLabel).toBe(enPerformance.metric.ann_mwr_short);
 
     // A benchmark's time-weighted view is its price return: the plain name stays.
     expect(build("twr", true).annualizedReturnShortLabel).toBe(
@@ -336,12 +312,8 @@ describe("performance-view-model", () => {
   });
 
   it("heads a benchmark with the account start it follows inside a bounded range", () => {
-    const formatCalendarDateRange = (start: string, end: string) =>
-      `${start}..${end}`;
-    const benchmark = (
-      requestedStartDate: string | undefined,
-      benchmarkStartDate?: string,
-    ) =>
+    const formatCalendarDateRange = (start: string, end: string) => `${start}..${end}`;
+    const benchmark = (requestedStartDate: string | undefined, benchmarkStartDate?: string) =>
       performanceDateRanges({
         result: sampleResult({
           period: { startDate: "2023-03-28", endDate: "2026-03-01" },
@@ -363,8 +335,7 @@ describe("performance-view-model", () => {
   });
 
   it("resolves heading and attribution date ranges across all tracking modes and windows", () => {
-    const formatCalendarDateRange = (start: string, end: string) =>
-      `${start}..${end}`;
+    const formatCalendarDateRange = (start: string, end: string) => `${start}..${end}`;
 
     // Transactions, All Time, normal inception: heading keeps "All Time", attribution shows period.
     expect(
