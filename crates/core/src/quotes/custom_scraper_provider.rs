@@ -27,6 +27,11 @@ use wealthfolio_market_data::{
     Quote as MarketQuote, QuoteContext, RateLimit,
 };
 
+/// A quote older than this many days counts as stale: the next source in line,
+/// such as a fallback provider, is tried for newer prices. Four days covers a
+/// weekend plus a market holiday.
+const STALE_AFTER_DAYS: i64 = 4;
+
 /// Provider that dispatches to user-defined custom source configurations.
 pub struct CustomScraperProvider {
     repo: Arc<dyn CustomProviderRepository>,
@@ -519,6 +524,9 @@ impl MarketDataProvider for CustomScraperProvider {
 
         let sources = self.find_sources(context, "latest").ok();
         let mut last_err = None;
+        // A stale quote is kept while the remaining sources are tried for a newer one.
+        let fresh_from = Utc::now() - chrono::Duration::days(STALE_AFTER_DAYS);
+        let mut stale: Option<MarketQuote> = None;
         if let Some(sources) = sources {
             for source in &sources {
                 let sym = Self::resolve_symbol(context, source, &symbol);
@@ -526,7 +534,19 @@ impl MarketDataProvider for CustomScraperProvider {
                     .fetch_from_source(source, &sym, currency_hint, Some(context))
                     .await
                 {
-                    Ok(quote) => return Ok(quote),
+                    Ok(quote) if quote.timestamp >= fresh_from => return Ok(quote),
+                    Ok(quote) => {
+                        debug!(
+                            "CustomScraper [{}]: stale quote for '{}' ({})",
+                            source.provider_id, sym, quote.timestamp
+                        );
+                        if stale
+                            .as_ref()
+                            .is_none_or(|older| quote.timestamp > older.timestamp)
+                        {
+                            stale = Some(quote);
+                        }
+                    }
                     Err(e) => {
                         log::debug!(
                             "CustomScraper [{}]: failed for symbol '{}': {}",
@@ -538,6 +558,9 @@ impl MarketDataProvider for CustomScraperProvider {
                     }
                 }
             }
+        }
+        if let Some(quote) = stale {
+            return Ok(quote);
         }
 
         match self
@@ -586,6 +609,10 @@ impl MarketDataProvider for CustomScraperProvider {
             let from_str = start.format("%Y-%m-%d").to_string();
             let to_str = end.format("%Y-%m-%d").to_string();
             let mut last_err = None;
+            // Quotes that end before `fresh_from` are kept while the remaining sources
+            // are tried for the newer days.
+            let fresh_from = end - chrono::Duration::days(STALE_AFTER_DAYS);
+            let mut stale: Option<Vec<MarketQuote>> = None;
             for source in &sources {
                 let sym = Self::resolve_symbol(context, source, &symbol);
                 match self
@@ -599,7 +626,21 @@ impl MarketDataProvider for CustomScraperProvider {
                     )
                     .await
                 {
-                    Ok(quotes) => return Ok(quotes),
+                    Ok(quotes) => {
+                        let newest = quotes.iter().map(|q| q.timestamp).max();
+                        let quotes = match stale.take() {
+                            Some(older) => append_newer_quotes(older, quotes),
+                            None => quotes,
+                        };
+                        if newest.is_some_and(|t| t >= fresh_from) {
+                            return Ok(quotes);
+                        }
+                        debug!(
+                            "CustomScraper [{}]: historical quotes for '{}' end before {}",
+                            source.provider_id, sym, fresh_from
+                        );
+                        stale = Some(quotes);
+                    }
                     Err(e) => {
                         log::debug!(
                             "CustomScraper [{}]: historical failed for '{}': {}",
@@ -610,6 +651,9 @@ impl MarketDataProvider for CustomScraperProvider {
                         last_err = Some((source.provider_id.clone(), e));
                     }
                 }
+            }
+            if let Some(quotes) = stale {
+                return Ok(quotes);
             }
             if let Some((pid, e)) = last_err {
                 return Err(MarketDataError::ProviderError {
@@ -686,25 +730,19 @@ impl CustomScraperProvider {
                         code, kind
                     ),
                 })?;
-            return Ok(vec![source]);
+            // Fallback providers come after the assigned source, so a failing or
+            // stale assigned source doesn't leave the security without prices.
+            let mut sources = vec![source];
+            match self.fallback_sources(kind, Some(code)) {
+                Ok(fallbacks) => sources.extend(fallbacks),
+                Err(e) => debug!("CustomScraper: fallback sources unavailable: {}", e),
+            }
+            return Ok(sources);
         }
 
         // No explicit code — collect general-purpose sources whose URL or body contains an
         // identity placeholder from enabled fallback providers, tried in priority order.
-        let providers = self
-            .repo
-            .get_all()
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
-                message: format!("Failed to list custom providers: {}", e),
-            })?;
-
-        let sources: Vec<CustomProviderSource> = providers
-            .into_iter()
-            .filter(|p| p.enabled && p.use_as_fallback)
-            .flat_map(|p| p.sources.into_iter().filter(|s| s.kind == kind))
-            .filter(Self::source_has_identity_placeholder)
-            .collect();
+        let sources = self.fallback_sources(kind, None)?;
 
         if sources.is_empty() {
             return Err(MarketDataError::NotSupported {
@@ -714,6 +752,30 @@ impl CustomScraperProvider {
         }
 
         Ok(sources)
+    }
+
+    /// Sources of the given kind from enabled fallback providers whose URL or body
+    /// contains an identity placeholder, in the repository's priority order. The
+    /// assigned provider, if any, is left out: its own source is tried first.
+    fn fallback_sources(
+        &self,
+        kind: &str,
+        assigned: Option<&str>,
+    ) -> Result<Vec<CustomProviderSource>, MarketDataError> {
+        let providers = self
+            .repo
+            .get_all()
+            .map_err(|e| MarketDataError::ProviderError {
+                provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
+                message: format!("Failed to list custom providers: {}", e),
+            })?;
+
+        Ok(providers
+            .into_iter()
+            .filter(|p| p.enabled && p.use_as_fallback && Some(p.id.as_str()) != assigned)
+            .flat_map(|p| p.sources.into_iter().filter(|s| s.kind == kind))
+            .filter(Self::source_has_identity_placeholder)
+            .collect())
     }
 
     /// Resolve the symbol for a specific custom provider source.
@@ -750,6 +812,18 @@ fn to_decimal(v: f64) -> Decimal {
     Decimal::try_from(v)
         .or_else(|_| Decimal::from_f64_retain(v).ok_or(()))
         .unwrap_or_default()
+}
+
+/// `earlier` followed by the quotes of `later` dated after the newest of `earlier`,
+/// so a later source only fills the days the earlier one is missing.
+fn append_newer_quotes(mut earlier: Vec<MarketQuote>, later: Vec<MarketQuote>) -> Vec<MarketQuote> {
+    let newest = earlier.iter().map(|q| q.timestamp).max();
+    earlier.extend(
+        later
+            .into_iter()
+            .filter(|q| newest.is_none_or(|newest| q.timestamp > newest)),
+    );
+    earlier
 }
 
 /// Extract the inner message from a MarketDataError, avoiding redundant "Provider error: X -" wrapping.
@@ -1989,6 +2063,255 @@ mod tests {
                     None
                 ),
             ]
+        );
+    }
+
+    // ─── Fallback providers behind an assigned provider ─────────────────────
+
+    fn nav_source(provider_id: &str, kind: &str, url: &str) -> CustomProviderSource {
+        let mut source = source_with_url(provider_id, kind, url);
+        source.price_path = "$.data[*].nav".into();
+        source.date_path = Some("$.data[*].date".into());
+        source.date_format = Some("%Y-%m-%d".into());
+        source
+    }
+
+    fn nav_provider(
+        code: &str,
+        use_as_fallback: bool,
+        url: &str,
+    ) -> crate::custom_provider::CustomProviderWithSources {
+        crate::custom_provider::CustomProviderWithSources {
+            id: code.to_string(),
+            name: code.to_string(),
+            description: String::new(),
+            enabled: true,
+            priority: 1,
+            use_as_fallback,
+            sources: vec![
+                nav_source(code, "latest", url),
+                nav_source(code, "historical", url),
+            ],
+        }
+    }
+
+    /// `{"data": [{"date": ..., "nav": ...}]}` with one NAV per given day before today.
+    fn nav_body(days_ago: &[i64]) -> String {
+        let rows: Vec<String> = days_ago
+            .iter()
+            .map(|days| {
+                let date = (Utc::now() - chrono::Duration::days(*days)).date_naive();
+                format!(r#"{{"date":"{date}","nav":"{}.5"}}"#, 100 + days)
+            })
+            .collect();
+        format!(r#"{{"data":[{}]}}"#, rows.join(","))
+    }
+
+    /// Serves `body` to every request on a local port and counts the requests.
+    async fn nav_server(body: String) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counter = requests.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let mut buffer = [0; 1024];
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        match socket.read(&mut buffer).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => request.extend_from_slice(&buffer[..read]),
+                        }
+                    }
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+        (format!("http://{address}/mf/{{SYMBOL}}"), requests)
+    }
+
+    fn local_provider(
+        providers: Vec<crate::custom_provider::CustomProviderWithSources>,
+    ) -> CustomScraperProvider {
+        let repo = Arc::new(MockCustomProviderRepository { providers });
+        let mut provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+        provider.client = wealthfolio_http::client_builder()
+            .timeout(Duration::from_secs(15))
+            .no_proxy()
+            .build()
+            .expect("local fixture client");
+        provider
+    }
+
+    fn fund_instrument() -> ProviderInstrument {
+        ProviderInstrument::EquitySymbol {
+            symbol: Arc::from("152712"),
+        }
+    }
+
+    #[test]
+    fn find_sources_tries_fallback_providers_after_the_assigned_one() {
+        let repo = Arc::new(MockCustomProviderRepository {
+            providers: vec![
+                provider_with_scope("mfapi", true, "https://mfapi.test/mf/{SYMBOL}"),
+                provider_with_scope("private-fund", false, "https://fund.test/nav/{ISIN}"),
+                provider_with_scope("own-navs", true, "https://navs.test/mf/{SYMBOL}"),
+                provider_with_scope("static", true, "https://static.test/nav"),
+            ],
+        });
+        let provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+
+        let sources = provider
+            .find_sources(&equity_context(Some("mfapi")), "historical")
+            .unwrap();
+
+        let ids: Vec<_> = sources.iter().map(|s| s.provider_id.as_str()).collect();
+        assert_eq!(ids, ["mfapi", "own-navs"]);
+    }
+
+    #[tokio::test]
+    async fn fallback_provider_prices_an_asset_whose_assigned_provider_fails() {
+        let (fallback_url, fallback_requests) = nav_server(nav_body(&[1, 2])).await;
+        let provider = local_provider(vec![
+            // Port 9 (discard) is never served here, so the assigned source fails.
+            nav_provider("mfapi", false, "http://127.0.0.1:9/mf/{SYMBOL}"),
+            nav_provider("own-navs", true, &fallback_url),
+        ]);
+        let context = equity_context(Some("mfapi"));
+        let end = Utc::now();
+
+        let history = provider
+            .get_historical_quotes(
+                &context,
+                fund_instrument(),
+                end - chrono::Duration::days(10),
+                end,
+            )
+            .await
+            .unwrap();
+        let latest = provider
+            .get_latest_quote(&context, fund_instrument())
+            .await
+            .unwrap();
+
+        assert_eq!(history.len(), 2);
+        assert!(history.iter().all(|q| q.source.ends_with(":own-navs")));
+        assert_eq!(latest.close, Decimal::new(1015, 1));
+        assert_eq!(
+            fallback_requests.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn fresh_assigned_provider_sends_no_request_to_fallbacks() {
+        let (assigned_url, _) = nav_server(nav_body(&[1, 2, 3])).await;
+        let (fallback_url, fallback_requests) = nav_server(nav_body(&[1])).await;
+        let provider = local_provider(vec![
+            nav_provider("mfapi", false, &assigned_url),
+            nav_provider("own-navs", true, &fallback_url),
+        ]);
+        let context = equity_context(Some("mfapi"));
+        let end = Utc::now();
+
+        let history = provider
+            .get_historical_quotes(
+                &context,
+                fund_instrument(),
+                end - chrono::Duration::days(10),
+                end,
+            )
+            .await
+            .unwrap();
+        provider
+            .get_latest_quote(&context, fund_instrument())
+            .await
+            .unwrap();
+
+        assert_eq!(history.len(), 3);
+        assert_eq!(
+            fallback_requests.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn fallback_provider_fills_the_days_a_stale_assigned_provider_misses() {
+        // The assigned source stops nine days ago; the fallback has the newer days.
+        let (assigned_url, _) = nav_server(nav_body(&[9, 10, 11])).await;
+        let (fallback_url, _) = nav_server(nav_body(&[1, 2, 9, 10])).await;
+        let provider = local_provider(vec![
+            nav_provider("mfapi", false, &assigned_url),
+            nav_provider("own-navs", true, &fallback_url),
+        ]);
+        let context = equity_context(Some("mfapi"));
+        let end = Utc::now();
+
+        let history = provider
+            .get_historical_quotes(
+                &context,
+                fund_instrument(),
+                end - chrono::Duration::days(20),
+                end,
+            )
+            .await
+            .unwrap();
+        let latest = provider
+            .get_latest_quote(&context, fund_instrument())
+            .await
+            .unwrap();
+
+        // Three days from the assigned source, then only the fallback's two newer days.
+        assert_eq!(history.len(), 5);
+        let newest = history.iter().map(|q| q.timestamp).max().unwrap();
+        assert!(newest >= end - chrono::Duration::days(STALE_AFTER_DAYS));
+        assert_eq!(latest.close, Decimal::new(1015, 1));
+    }
+
+    #[tokio::test]
+    async fn stale_quotes_are_kept_when_no_fallback_has_newer_ones() {
+        let (assigned_url, _) = nav_server(nav_body(&[9, 10])).await;
+        let (private_url, private_requests) = nav_server(nav_body(&[1])).await;
+        let (disabled_url, disabled_requests) = nav_server(nav_body(&[1])).await;
+        let mut disabled = nav_provider("disabled", true, &disabled_url);
+        disabled.enabled = false;
+        let provider = local_provider(vec![
+            nav_provider("mfapi", false, &assigned_url),
+            // Neither a fallback provider nor an enabled one is tried for this asset.
+            nav_provider("private-fund", false, &private_url),
+            disabled,
+        ]);
+        let context = equity_context(Some("mfapi"));
+        let end = Utc::now();
+
+        let history = provider
+            .get_historical_quotes(
+                &context,
+                fund_instrument(),
+                end - chrono::Duration::days(20),
+                end,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(history.len(), 2);
+        assert_eq!(
+            private_requests.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert_eq!(
+            disabled_requests.load(std::sync::atomic::Ordering::SeqCst),
+            0
         );
     }
 }
