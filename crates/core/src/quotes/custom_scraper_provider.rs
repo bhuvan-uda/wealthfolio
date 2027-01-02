@@ -609,6 +609,9 @@ impl MarketDataProvider for CustomScraperProvider {
             let from_str = start.format("%Y-%m-%d").to_string();
             let to_str = end.format("%Y-%m-%d").to_string();
             let mut last_err = None;
+            // True while every failure only says "no prices here" (see `is_no_data_miss`).
+            let mut only_misses = true;
+            let assigned = context.assigned_custom_provider();
             // Quotes that end before `fresh_from` are kept while the remaining sources
             // are tried for the newer days.
             let fresh_from = end - chrono::Duration::days(STALE_AFTER_DAYS);
@@ -648,6 +651,8 @@ impl MarketDataProvider for CustomScraperProvider {
                             sym,
                             e
                         );
+                        let own_source = assigned == Some(source.provider_id.as_str());
+                        only_misses &= is_no_data_miss(&e, own_source);
                         last_err = Some((source.provider_id.clone(), e));
                     }
                 }
@@ -656,6 +661,17 @@ impl MarketDataProvider for CustomScraperProvider {
                 return Ok(quotes);
             }
             if let Some((pid, e)) = last_err {
+                if only_misses {
+                    // E.g. a range before a listing or a fund launch, or a fallback
+                    // provider that doesn't know a stock: no prices, not a failure.
+                    debug!(
+                        "CustomScraper: no historical quotes for '{}' ({}: {})",
+                        symbol,
+                        pid,
+                        extract_inner_message(&e)
+                    );
+                    return Err(MarketDataError::NoDataForRange);
+                }
                 return Err(MarketDataError::ProviderError {
                     provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
                     message: format!("[{}] {}", pid, extract_inner_message(&e)),
@@ -827,6 +843,24 @@ fn append_newer_quotes(mut earlier: Vec<MarketQuote>, later: Vec<MarketQuote>) -
 }
 
 /// Extract the inner message from a MarketDataError, avoiding redundant "Provider error: X -" wrapping.
+/// Whether a failed historical fetch only means that the source has no prices for
+/// the symbol and range: an empty result, or a fallback provider answering 400 or 404
+/// for a symbol it doesn't know. A 400 or 404 from the provider the security is
+/// assigned to, and every other failure (network, 5xx, 401, bad config), is a real
+/// failure.
+fn is_no_data_miss(e: &MarketDataError, from_assigned_provider: bool) -> bool {
+    match e {
+        MarketDataError::NoDataForRange => true,
+        MarketDataError::ProviderError { message, .. } => {
+            message.starts_with("Could not extract price from path")
+                || message.starts_with("No rows extracted")
+                || (!from_assigned_provider
+                    && (message.starts_with("HTTP 400") || message.starts_with("HTTP 404")))
+        }
+        _ => false,
+    }
+}
+
 fn extract_inner_message(e: &MarketDataError) -> String {
     match e {
         MarketDataError::ProviderError { message, .. } => message.clone(),
@@ -2109,6 +2143,14 @@ mod tests {
 
     /// Serves `body` to every request on a local port and counts the requests.
     async fn nav_server(body: String) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        status_server("200 OK", body).await
+    }
+
+    /// Like `nav_server`, answering with the given HTTP status line.
+    async fn status_server(
+        status: &'static str,
+        body: String,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -2130,7 +2172,7 @@ mod tests {
                         }
                     }
                     let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = socket.write_all(response.as_bytes()).await;
@@ -2313,5 +2355,100 @@ mod tests {
             disabled_requests.load(std::sync::atomic::Ordering::SeqCst),
             0
         );
+    }
+
+    // ─── Misses are "no data", not failures ──────────────────────────────────
+
+    fn stock_instrument() -> ProviderInstrument {
+        ProviderInstrument::EquitySymbol {
+            symbol: Arc::from("ITCHOTELS"),
+        }
+    }
+
+    #[tokio::test]
+    async fn fallback_providers_that_dont_know_a_stock_report_no_data() {
+        // mfapi answers 400 for codes it doesn't know; the NAV service answers 404.
+        let (bad_request_url, _) =
+            status_server("400 Bad Request", r#"{"error":"invalid"}"#.into()).await;
+        let (not_found_url, _) =
+            status_server("404 Not Found", r#"{"error":"unknown"}"#.into()).await;
+        let provider = local_provider(vec![
+            nav_provider("mfapi", true, &bad_request_url),
+            nav_provider("own-navs", true, &not_found_url),
+        ]);
+        let end = Utc::now();
+
+        let result = provider
+            .get_historical_quotes(
+                &equity_context(None),
+                stock_instrument(),
+                end - chrono::Duration::days(40),
+                end,
+            )
+            .await;
+
+        assert!(matches!(result, Err(MarketDataError::NoDataForRange)));
+    }
+
+    #[tokio::test]
+    async fn empty_ranges_report_no_data_for_an_assigned_fund() {
+        let (assigned_url, _) = nav_server(r#"{"data":[]}"#.into()).await;
+        let (fallback_url, _) = nav_server(r#"{"data":[]}"#.into()).await;
+        let provider = local_provider(vec![
+            nav_provider("mfapi", false, &assigned_url),
+            nav_provider("own-navs", true, &fallback_url),
+        ]);
+        let end = Utc::now();
+
+        let result = provider
+            .get_historical_quotes(
+                &equity_context(Some("mfapi")),
+                fund_instrument(),
+                end - chrono::Duration::days(40),
+                end,
+            )
+            .await;
+
+        assert!(matches!(result, Err(MarketDataError::NoDataForRange)));
+    }
+
+    #[tokio::test]
+    async fn a_not_found_from_the_assigned_provider_is_still_a_failure() {
+        let (assigned_url, _) = status_server("404 Not Found", "{}".into()).await;
+        let (fallback_url, _) = nav_server(r#"{"data":[]}"#.into()).await;
+        let provider = local_provider(vec![
+            nav_provider("mfapi", false, &assigned_url),
+            nav_provider("own-navs", true, &fallback_url),
+        ]);
+        let end = Utc::now();
+
+        let result = provider
+            .get_historical_quotes(
+                &equity_context(Some("mfapi")),
+                fund_instrument(),
+                end - chrono::Duration::days(40),
+                end,
+            )
+            .await;
+
+        assert!(matches!(result, Err(MarketDataError::ProviderError { .. })));
+    }
+
+    #[tokio::test]
+    async fn an_unauthorized_fallback_is_still_a_failure() {
+        let (unauthorized_url, _) = status_server("401 Unauthorized", "{}".into()).await;
+        let provider = local_provider(vec![nav_provider("own-navs", true, &unauthorized_url)]);
+        let end = Utc::now();
+
+        let result = provider
+            .get_historical_quotes(
+                &equity_context(None),
+                stock_instrument(),
+                end - chrono::Duration::days(40),
+                end,
+            )
+            .await;
+
+        assert!(matches!(result, Err(MarketDataError::ProviderError { .. })));
     }
 }
