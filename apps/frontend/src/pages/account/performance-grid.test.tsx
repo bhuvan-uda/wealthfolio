@@ -51,7 +51,9 @@ function performanceResult(overrides: Partial<PerformanceResult> = {}): Performa
     // the engine reports every return unavailable with its reason.
     returns: {
       twr: { unavailableReason: "TWR unavailable for holdings-only scopes." },
-      moneyWeighted: { unavailableReason: "MWR unavailable for holdings-only scopes." },
+      moneyWeighted: {
+        unavailableReason: "MWR unavailable for holdings-only scopes.",
+      },
       returnOnCost: { unavailableReason: "Book basis is incomplete." },
     },
     attribution: {
@@ -96,7 +98,9 @@ describe("PerformanceGrid", () => {
         zh: { account: zhAccount, performance: zhPerformance },
       },
     });
-    const performance = performanceResult({ risk: { volatility: 0.1, maxDrawdown: -0.2 } });
+    const performance = performanceResult({
+      risk: { volatility: 0.1, maxDrawdown: -0.2 },
+    });
     const original = structuredClone(performance);
     render(
       <I18nextProvider i18n={i18n}>
@@ -133,7 +137,9 @@ describe("PerformanceGrid", () => {
       <PerformanceGrid
         performance={performanceResult({
           returns: {
-            twr: { unavailableReason: "TWR unavailable for holdings-only scopes." },
+            twr: {
+              unavailableReason: "TWR unavailable for holdings-only scopes.",
+            },
             moneyWeighted: { unavailableReason: "MWR unavailable." },
             returnOnCost: { period: 0.42 },
           },
@@ -155,7 +161,9 @@ describe("PerformanceGrid", () => {
           returns: {
             twr: { period: 0.07 },
             moneyWeighted: { period: 0.06 },
-            returnOnCost: { unavailableReason: "Return on cost applies to full history." },
+            returnOnCost: {
+              unavailableReason: "Return on cost applies to full history.",
+            },
           },
         })}
         isHoldingsMode
@@ -243,7 +251,7 @@ describe("PerformanceGrid", () => {
     );
   });
 
-  it("keeps period TWR and MWR as primary values for shorter periods without annualized rows", () => {
+  it("keeps period TWR for shorter periods but shows XIRR as the money-weighted yearly rate", () => {
     render(
       <PerformanceGrid
         performance={performanceResult({
@@ -261,9 +269,7 @@ describe("PerformanceGrid", () => {
     expect(screen.getByTestId("metric-Time Weighted Return")).toHaveTextContent(
       "Time Weighted Return:0.12::=",
     );
-    expect(screen.getByTestId("metric-Money-Weighted Return")).toHaveTextContent(
-      "Money-Weighted Return:0.14::=",
-    );
+    expect(screen.getByTestId("metric-XIRR")).toHaveTextContent("XIRR:0.29::Cumulative MWR=0.14");
   });
 
   it("opens the risk details from the volatility and drawdown tiles of either mode", async () => {
@@ -271,7 +277,9 @@ describe("PerformanceGrid", () => {
       const onOpenRisk = vi.fn();
       const { unmount } = render(
         <PerformanceGrid
-          performance={performanceResult({ risk: { volatility: 0.1, maxDrawdown: -0.2 } })}
+          performance={performanceResult({
+            risk: { volatility: 0.1, maxDrawdown: -0.2 },
+          })}
           isHoldingsMode={isHoldingsMode}
           onOpenRisk={onOpenRisk}
         />,

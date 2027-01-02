@@ -275,7 +275,7 @@
   },
   "metric_info": {
     "time_weighted_return": "La rentabilidad ponderada por tiempo (TWR) muestra cómo les fue a tus inversiones, como si nunca hubieras añadido ni retirado dinero. Úsala para compararla con un índice. A partir de un año, también se muestra como tasa anual.",
-    "money_weighted_return": "La rentabilidad ponderada por dinero (MWR) muestra lo que tu dinero ganó realmente, teniendo en cuenta cuándo lo añadiste o retiraste: la única tasa de crecimiento que convierte lo que aportaste, menos lo que retiraste, en lo que tienes ahora. A partir de un año, también se muestra como tasa anual.",
+    "money_weighted_return": "La rentabilidad ponderada por dinero (MWR) muestra lo que tu dinero ganó realmente, teniendo en cuenta cuándo lo añadiste o retiraste: la única tasa de crecimiento que convierte lo que aportaste, menos lo que retiraste, en lo que tienes ahora. A partir de 30 días, también se muestra como tasa anual.",
     "simple_return": "La rentabilidad simple compara la ganancia o pérdida total con las aportaciones netas. Es acumulada y no está ponderada por tiempo.",
     "return_on_cost": "El retorno de la inversión (ROI) compara tu ganancia con el dinero que has invertido. Las cuentas por posiciones lo usan en todo su historial, y las carteras que incluyen una lo usan en todos los periodos, ya que en ellas no se registran depósitos ni retiradas.",
     "price_return": "La rentabilidad del precio mide el cambio en el precio del valor seleccionado durante el periodo seleccionado.",

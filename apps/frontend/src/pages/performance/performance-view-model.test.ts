@@ -50,6 +50,47 @@ function sampleResult(overrides: Partial<PerformanceResult> = {}): PerformanceRe
 }
 
 describe("performance-view-model", () => {
+  it("shows XIRR under a year while time-weighted keeps its period figure", () => {
+    // Five months: the engine gives money-weighted a yearly rate from 30 days.
+    const result = sampleResult({
+      scope: { id: "TOTAL", currency: "INR" },
+      returns: {
+        twr: { period: 0.1, annualized: 0.26 },
+        moneyWeighted: { period: 0.08, annualized: 0.2 },
+        returnOnCost: {},
+      },
+    });
+    const twrShown = buildSelectedItemData({
+      id: "TOTAL",
+      name: "All Portfolio",
+      result,
+      isSymbol: false,
+      returnView: "twr",
+      hasBenchmarkReplayScope: false,
+      accountNamesById: new Map(),
+      numberFormatting,
+      t,
+    });
+    expect(twrShown.annualizedReturn).toBeNull();
+    expect(twrShown.secondaryReturn).toBe(0.2);
+    expect(twrShown.secondaryReturnLabel).toBe(enPerformance.metric.annualized_mwr);
+
+    const mwrShown = buildSelectedItemData({
+      id: "TOTAL",
+      name: "All Portfolio",
+      result,
+      isSymbol: false,
+      returnView: "moneyWeighted",
+      hasBenchmarkReplayScope: false,
+      accountNamesById: new Map(),
+      numberFormatting,
+      t,
+    });
+    expect(mwrShown.annualizedReturn).toBe(0.2);
+    expect(mwrShown.annualizedReturnLabel).toBe(enPerformance.metric.annualized_mwr);
+    expect(mwrShown.secondaryReturn).toBe(0.1);
+  });
+
   it("provides short labels directly from metricPresentation", () => {
     expect(metricPresentation("twr", t).shortLabel).toBe(enPerformance.metric.time_weighted_short);
     expect(metricPresentation("moneyWeighted", t).shortLabel).toBe(
@@ -233,7 +274,9 @@ describe("performance-view-model", () => {
         period: { startDate: "2024-06-28", endDate: "2025-06-27" },
         returns: {
           twr: { period: 0.14, annualized: 0.141 },
-          moneyWeighted: { unavailableReasonCode: "BENCHMARK_REPLAY_UNAVAILABLE" },
+          moneyWeighted: {
+            unavailableReasonCode: "BENCHMARK_REPLAY_UNAVAILABLE",
+          },
           returnOnCost: {},
         },
       }),
@@ -272,7 +315,9 @@ describe("performance-view-model", () => {
     const formatCalendarDateRange = (start: string, end: string) => `${start}..${end}`;
     const benchmark = (requestedStartDate: string | undefined, benchmarkStartDate?: string) =>
       performanceDateRanges({
-        result: sampleResult({ period: { startDate: "2023-03-28", endDate: "2026-03-01" } }),
+        result: sampleResult({
+          period: { startDate: "2023-03-28", endDate: "2026-03-01" },
+        }),
         isSymbol: true,
         requestedStartDate,
         benchmarkStartDate,
@@ -470,7 +515,9 @@ describe("performance-view-model", () => {
     // Symbols never override either label.
     expect(
       performanceDateRanges({
-        result: sampleResult({ period: { startDate: "2026-01-15", endDate: "2026-03-01" } }),
+        result: sampleResult({
+          period: { startDate: "2026-01-15", endDate: "2026-03-01" },
+        }),
         isSymbol: true,
         requestedStartDate: "2026-01-01",
         formatCalendarDateRange,

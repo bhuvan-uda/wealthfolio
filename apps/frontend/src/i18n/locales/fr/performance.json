@@ -275,7 +275,7 @@
   },
   "metric_info": {
     "time_weighted_return": "Le rendement pondéré dans le temps (TWR) montre la performance de vos placements, comme si vous n'aviez jamais ajouté ni retiré d'argent. Utilisez-le pour comparer avec un indice. À partir d'un an, il est aussi affiché en taux annuel.",
-    "money_weighted_return": "Le rendement pondéré par l'argent (MWR) montre ce que votre argent a réellement rapporté, compte tenu du moment où vous l'avez ajouté ou retiré : le taux de croissance unique qui transforme ce que vous avez versé, moins ce que vous avez retiré, en ce que vous avez aujourd'hui. À partir d'un an, il est aussi affiché en taux annuel.",
+    "money_weighted_return": "Le rendement pondéré par l'argent (MWR) montre ce que votre argent a réellement rapporté, compte tenu du moment où vous l'avez ajouté ou retiré : le taux de croissance unique qui transforme ce que vous avez versé, moins ce que vous avez retiré, en ce que vous avez aujourd'hui. À partir de 30 jours, il est aussi affiché en taux annuel.",
     "simple_return": "Le rendement simple compare le gain ou la perte totale aux apports nets. Il est cumulatif et n’est pas pondéré dans le temps.",
     "return_on_cost": "Le retour sur investissement (ROI) compare votre gain à l'argent que vous avez investi. Les comptes suivis par positions l'utilisent sur tout leur historique, et les portefeuilles qui en contiennent un l'utilisent sur toutes les périodes, car les dépôts et retraits n'y sont pas enregistrés.",
     "price_return": "Le rendement du cours mesure la variation du cours du titre sélectionné sur la période sélectionnée.",

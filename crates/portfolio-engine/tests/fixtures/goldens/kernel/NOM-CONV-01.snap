@@ -270,7 +270,7 @@ baseline:
           quality: ok
           returns:
             money_weighted:
-              annualized: ~
+              annualized: "1.3525093"
               period: "0.159"
               series:
                 - date: 2025-01-02
@@ -1835,7 +1835,7 @@ baseline:
       quality: ok
       returns:
         money_weighted:
-          annualized: ~
+          annualized: "1.3525093"
           period: "0.159"
           series:
             - date: 2025-01-02

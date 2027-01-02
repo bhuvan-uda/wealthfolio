@@ -5,8 +5,13 @@ use rust_decimal::Decimal;
 use crate::arith;
 use crate::model::*;
 
-use super::twr::{annualize, contributed, funded_index};
+use super::twr::{annualize_from, contributed, funded_index};
 use super::{PeriodFlow, MIN_RETURN_BASE};
+
+/// The shortest period whose money-weighted return is also given as a yearly
+/// rate (XIRR). Shorter than the one year that time-weighted needs, so a
+/// six-month range still reads as the yearly rate the money earned.
+pub(super) const MONEY_WEIGHTED_MIN_ANNUALIZATION_DAYS: i64 = 30;
 
 /// Money-weighted return over a history: the internal rate of return, the
 /// one rate at which the opening capital and every deposit, less every
@@ -35,7 +40,12 @@ pub(super) struct DietzPoint {
 impl MoneyWeighted {
     pub(super) fn annualized(&self) -> Option<Decimal> {
         let (start, end) = self.interval?;
-        annualize(start, end, self.period)
+        annualize_from(
+            MONEY_WEIGHTED_MIN_ANNUALIZATION_DAYS,
+            start,
+            end,
+            self.period,
+        )
     }
 
     pub(super) fn unavailable(reason: QualityNote) -> Self {
